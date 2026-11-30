@@ -187,6 +187,23 @@ final class HighlightsLiveSmokeUITests: XCTestCase {
             // stops the scroll, so let it settle and bring it back into view.
             sleep(2)
             _ = scrollTo("selectRecommended", app)
+            // The list runs under the floating nav bar, so scrollTo can stop
+            // with the button behind it, and the tap then lands on the bar
+            // (seen on iPhone 17 Pro: button y 74-143, bar y 78-132). Nudge
+            // the list down until the button clears the bar.
+            for _ in 0..<4 {
+                guard let button = try? element("selectRecommended", app).snapshot(),
+                      let bar = try? app.navigationBars.firstMatch.snapshot(),
+                      button.frame.minY < bar.frame.maxY + 8 else { break }
+                swipe(app, up: false, fraction: 0.15)
+                sleep(2)
+            }
+            // Where the tap lands: the button, the list, and the nav bar that
+            // floats over the list's top edge.
+            let buttonFrame = (try? element("selectRecommended", app).snapshot())?.frame ?? .zero
+            let paneFrame = (try? list(app).snapshot())?.frame ?? .zero
+            let barFrame = (try? app.navigationBars.firstMatch.snapshot())?.frame ?? .zero
+            print("HLSMOKE selectFrame button=\(buttonFrame) pane=\(paneFrame) navBar=\(barFrame) hittable=\(element("selectRecommended", app).isHittable)")
             element("selectRecommended", app).tap()
             // Poll up to 40 s for the stops to land, logging the spinner, so a
             // slow selection and an ignored tap look different in the log.
