@@ -1,0 +1,15 @@
+Feedback form: https://forms.clickup.com/90141766704/f/2kydwd1g-534/8GGHGJJ649B6SOLFL6
+
+Build 17 adds GPX routes, rain on the map, a safety check-in, and a bigger Select recommended button.
+
+1. GPX (Derek): Plan a ride with a few stops, export the GPX, and import it on your Garmin or TomTom. The stops should come in as a route in order. Also import a GPX file from another app into PerfectRouter; the stops should appear.
+2. Select recommended: It's now a full-width button just above Navigate. Tap it and the recommended fuel stops should be added and stay inside your tank range, Twisty included. If Select recommended does nothing, tap it again and tell us.
+3. Navigate: With several stops on a Twisty or Scenic ride, hand off to Apple Maps and to Google Maps. Every stop should be there in order, and Maps should follow roughly the same roads.
+4. Rain: On a ride with rain in the forecast, the route line should be coloured by the chance of rain when you'll pass. If a drier departure time exists, a button should offer it.
+5. Safety check-in: Pick a Rider Group under Safety check-in, then tap Navigate. A text with your ETA should open first. Try "I've arrived" and "Running late".
+6. Twisty: It should stay off dirt roads and never send you up a dead end and back. Settings has a "Paved roads only" switch, on by default.
+7. Overnights: If there's no gas near your hotel, the stop should say "No gas near this hotel" and suggest gas before it.
+8. Free riders (Chris): You now get the on-screen rain warning and can save up to 3 rides.
+9. The rider icon is now a motorcycle.
+
+Tell us go or no-go, and anything that felt wrong.
