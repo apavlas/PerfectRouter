@@ -182,8 +182,21 @@ final class HighlightsLiveSmokeUITests: XCTestCase {
         let legMiles = zip(marks.dropFirst(), marks).map { (($0 - $1) * 10).rounded() / 10 }
         print("HLSMOKE fuelPlanMiles=\(planMiles) legs=\(legMiles) tank=\(tankMiles)")
         if scrollTo("selectRecommended", app) {
+            // Since #96 the button sits in the ride summary, a long scroll up
+            // from the fuel list. A tap while the list is still coasting only
+            // stops the scroll, so let it settle and bring it back into view.
+            sleep(2)
+            _ = scrollTo("selectRecommended", app)
             element("selectRecommended", app).tap()
-            sleep(8)
+            // Poll up to 40 s for the stops to land, logging the spinner, so a
+            // slow selection and an ignored tap look different in the log.
+            for second in 1...40 {
+                sleep(1)
+                let now = element("committedWaypoints", app).label.split(separator: "|").map(String.init)
+                let spinning = element("fuel.selecting.spinner", app).exists
+                print("HLSMOKE select t=\(second)s spinner=\(spinning) waypoints=\(now.count)")
+                if now != waypointsBeforeFuel { break }
+            }
         }
         let committed = element("committedWaypoints", app)
         let before = committed.exists ? committed.label.split(separator: "|").map(String.init) : []
