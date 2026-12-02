@@ -902,10 +902,12 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         legs: [FuelStopRidingTime.Leg],
         polylines: [[CLLocationCoordinate2D]]
     ) -> [SuggestedStop] {
-        stops.compactMap { stop in
+        guard polylines.contains(where: { $0.count > 1 }) else { return [] }
+        let route = RouteGeometry.MeasuredRoute(polylines: polylines)
+        return stops.compactMap { stop in
             guard let measurement = HotelAlongRoute.measurement(
                 of: stop.coordinate,
-                alongPolylines: polylines,
+                on: route,
                 legs: legs,
                 dayStartDistance: evening.dayStartDistance,
                 departureMinutes: evening.departureMinutes,
@@ -5597,14 +5599,15 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     private func reprojectPreservedGasStations() {
         let polylines = suggestionRoutePolylines
         guard polylines.contains(where: { $0.count > 1 }) else { return }
+        let measuredRoute = RouteGeometry.MeasuredRoute(polylines: polylines)
         func project(_ stop: SuggestedStop) -> SuggestedStop {
             var copy = stop
-            let projected = RouteGeometry.distanceAlongRoute(of: stop.coordinate, alongPolylines: polylines)
+            let place = RouteGeometry.placement(of: stop.coordinate, on: measuredRoute)
             copy.distanceAlongRoute = RouteGeometry.preferredDistanceAlongRoute(
-                projected: projected,
+                projected: place.distanceAlong,
                 known: stop.distanceAlongRoute
             )
-            copy.detourMeters = RouteGeometry.distanceFromRoute(of: stop.coordinate, alongPolylines: polylines)
+            copy.detourMeters = place.detourMeters
             return copy
         }
         gasStations = gasStations.map(project)
@@ -6856,16 +6859,18 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     ) -> [SuggestedStop] {
         guard totalDistance > 0, polylinesAreMeasurable(polylines) else { return [] }
         let coordinate = PlaceDescriptionReader.cadillacRanchCoordinate
-        let detour = RouteGeometry.distanceFromRoute(of: coordinate, alongPolylines: polylines)
-        guard detour.isFinite, detour <= corridorMeters else { return [] }
-        let along = RouteGeometry.distanceAlongRoute(of: coordinate, alongPolylines: polylines)
-        guard along > 1 else { return [] }
+        let place = RouteGeometry.placement(
+            of: coordinate,
+            on: RouteGeometry.MeasuredRoute(polylines: polylines)
+        )
+        guard place.detourMeters.isFinite, place.detourMeters <= corridorMeters else { return [] }
+        guard place.distanceAlong > 1 else { return [] }
         let stop = SuggestedStop(
             name: "Cadillac Ranch",
             coordinate: coordinate,
             category: .attraction,
-            distanceAlongRoute: along,
-            detourMeters: detour
+            distanceAlongRoute: place.distanceAlong,
+            detourMeters: place.detourMeters
         )
         return [stop.withPlaceDescription(PlaceDescriptionReader.cadillacRanchDescription)]
     }
@@ -6926,11 +6931,12 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
                 || PlaceDescriptionReader.placeNamesMatch($0.name, added.name) }
         }
         guard !missing.isEmpty else { return picked }
-        let polylines = suggestionRoutePolylines
+        let measuredRoute = RouteGeometry.MeasuredRoute(polylines: suggestionRoutePolylines)
         let remeasured = missing.map { stop -> SuggestedStop in
             var copy = stop
-            copy.distanceAlongRoute = RouteGeometry.distanceAlongRoute(of: stop.coordinate, alongPolylines: polylines)
-            copy.detourMeters = RouteGeometry.distanceFromRoute(of: stop.coordinate, alongPolylines: polylines)
+            let place = RouteGeometry.placement(of: stop.coordinate, on: measuredRoute)
+            copy.distanceAlongRoute = place.distanceAlong
+            copy.detourMeters = place.detourMeters
             return copy
         }
         return (picked + remeasured).sorted { $0.distanceAlongRoute < $1.distanceAlongRoute }

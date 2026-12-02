@@ -615,15 +615,17 @@ final class UITestStubServices: DirectionsProviding, StopSearching, PlaceSearchi
             return CorridorSearchResult(stops: [], status: .completed, succeeded: 1, failed: 0, throttled: 0)
         }
         let polylines = legs.map { RouteGeometry.coordinates(of: $0.polyline) }
+        let measuredRoute = RouteGeometry.MeasuredRoute(polylines: polylines)
         var stops: [SuggestedStop] = []
         for place in UITestFixture.places where place.gasStation {
             let coordinate = UITestFixture.coordinate(for: place)
-            let detour = RouteGeometry.distanceFromRoute(of: coordinate, alongPolylines: polylines)
+            let placeOnRoute = RouteGeometry.placement(of: coordinate, on: measuredRoute)
+            let detour = placeOnRoute.detourMeters
             guard detour <= radius else { continue }
             // Prefer the projection onto the stub polyline. If that geometry
             // comes back empty, keep the canned mile so the tank planner still
             // sees Pilot, On Route Fuel, and Shell.
-            let projected = RouteGeometry.distanceAlongRoute(of: coordinate, alongPolylines: polylines)
+            let projected = placeOnRoute.distanceAlong
             let canned = place.milesNorth * UITestFixture.metersPerMile
             let distance = projected > 50 ? projected : canned
             stops.append(SuggestedStop(

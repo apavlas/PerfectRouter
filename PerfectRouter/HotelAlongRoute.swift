@@ -292,8 +292,34 @@ enum HotelAlongRoute {
     ) -> Measurement? {
         guard coordinate.isValidLocation else { return nil }
         guard polylines.contains(where: { $0.count > 1 }) else { return nil }
-        let along = RouteGeometry.distanceAlongRoute(of: coordinate, alongPolylines: polylines)
-        let detour = RouteGeometry.distanceFromRoute(of: coordinate, alongPolylines: polylines)
+        return measurement(
+            of: coordinate,
+            on: RouteGeometry.MeasuredRoute(polylines: polylines),
+            legs: legs,
+            dayStartDistance: dayStartDistance,
+            departureMinutes: departureMinutes,
+            stops: stops,
+            hotelMinutes: hotelMinutes,
+            zones: zones
+        )
+    }
+
+    /// Same measurement as the polyline overload, against a line that has
+    /// already been measured once for the whole hotel list.
+    static func measurement(
+        of coordinate: CLLocationCoordinate2D,
+        on route: RouteGeometry.MeasuredRoute,
+        legs: [FuelStopRidingTime.Leg],
+        dayStartDistance: CLLocationDistance,
+        departureMinutes: Int,
+        stops: [RideClock.Stop] = [],
+        hotelMinutes: Int? = nil,
+        zones: RideClock.Zones = .phone
+    ) -> Measurement? {
+        guard coordinate.isValidLocation else { return nil }
+        let place = RouteGeometry.placement(of: coordinate, on: route)
+        let along = place.distanceAlong
+        let detour = place.detourMeters
         guard along.isFinite, detour.isFinite else { return nil }
         return Measurement(
             distanceAlongRoute: max(0, along),

@@ -261,6 +261,8 @@ struct StopSuggestionService {
             )
         }
 
+        let measuredRoute = RouteGeometry.MeasuredRoute(polylines: legPolylines)
+
         for (index, sample) in samples.enumerated() {
             if Task.isCancelled {
                 tally.cancelled = true
@@ -344,15 +346,16 @@ struct StopSuggestionService {
                     // to the route line is kept whichever sample found it.
                     // Gas and food keep the per-sample circle.
                     let key = "\(item.name ?? "")|\(round(coord.latitude * 1000))|\(round(coord.longitude * 1000))"
-                    var routeDetour: CLLocationDistance?
                     if distFromSample > corridor {
                         guard category == .attraction, !seen.contains(key), !farFromRoute.contains(key) else { continue }
-                        let detour = RouteGeometry.distanceFromRoute(of: coord, alongPolylines: legPolylines)
-                        guard detour <= corridor else {
+                    }
+                    // One scan of the already-measured line: mile mark and detour.
+                    let place = RouteGeometry.placement(of: coord, on: measuredRoute)
+                    if distFromSample > corridor {
+                        guard place.detourMeters <= corridor else {
                             farFromRoute.insert(key)
                             continue
                         }
-                        routeDetour = detour
                     }
                     guard seen.insert(key).inserted else { continue }
 
@@ -360,7 +363,6 @@ struct StopSuggestionService {
                     // coarse sample distance, so fuel-stop spacing and "X mi from
                     // start" labels are accurate. The detour (distance off the
                     // route line) feeds the ride-highlight ranking.
-                    let projected = RouteGeometry.distanceAlongRoute(of: coord, alongPolylines: legPolylines)
                     results.append(SuggestedStop(
                         mapItem: item,
                         category: category,
@@ -369,13 +371,12 @@ struct StopSuggestionService {
                         // from the Oklahoma City start, at the mile-20
                         // sample that found it.
                         distanceAlongRoute: category == .attraction
-                            ? projected
+                            ? place.distanceAlong
                             : RouteGeometry.preferredDistanceAlongRoute(
-                                projected: projected,
+                                projected: place.distanceAlong,
                                 known: sample.distanceAlongRoute
                             ),
-                        detourMeters: routeDetour
-                            ?? RouteGeometry.distanceFromRoute(of: coord, alongPolylines: legPolylines)
+                        detourMeters: place.detourMeters
                     ))
                 }
             }
@@ -515,14 +516,16 @@ struct StopSuggestionService {
             return []
         }
 
+        let measuredRoute = RouteGeometry.MeasuredRoute(polylines: legPolylines)
         let candidates = response.mapItems.compactMap { item -> SuggestedStop? in
             let coord = item.placemark.coordinate
             guard coord.isValidLocation else { return nil }
+            let place = RouteGeometry.placement(of: coord, on: measuredRoute)
             return SuggestedStop(
                 mapItem: item,
                 category: .food,
-                distanceAlongRoute: RouteGeometry.distanceAlongRoute(of: coord, alongPolylines: legPolylines),
-                detourMeters: RouteGeometry.distanceFromRoute(of: coord, alongPolylines: legPolylines)
+                distanceAlongRoute: place.distanceAlong,
+                detourMeters: place.detourMeters
             )
         }
 
@@ -599,6 +602,7 @@ struct StopSuggestionService {
         }
         if Task.isCancelled { return nil }
 
+        let measuredRoute = RouteGeometry.MeasuredRoute(polylines: legPolylines)
         return response.mapItems.compactMap { item -> SuggestedStop? in
             guard let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
                 return nil
@@ -608,13 +612,13 @@ struct StopSuggestionService {
             }
             let coord = item.placemark.coordinate
             guard coord.isValidLocation else { return nil }
-            let detour = RouteGeometry.distanceFromRoute(of: coord, alongPolylines: legPolylines)
-            guard detour <= radiusMeters else { return nil }
+            let place = RouteGeometry.placement(of: coord, on: measuredRoute)
+            guard place.detourMeters <= radiusMeters else { return nil }
             return SuggestedStop(
                 mapItem: item,
                 category: .lodging,
-                distanceAlongRoute: RouteGeometry.distanceAlongRoute(of: coord, alongPolylines: legPolylines),
-                detourMeters: detour
+                distanceAlongRoute: place.distanceAlong,
+                detourMeters: place.detourMeters
             )
         }
     }

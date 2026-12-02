@@ -267,9 +267,10 @@ enum TwistyRouting {
         guard length > 100, baseline.count >= 2 else { return 0 }
 
         let fractions = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+        let baselineRoute = RouteGeometry.MeasuredRoute(polylines: [baseline])
         let samples = fractions.map { fraction in
             let point = coordinate(at: length * fraction, along: candidate)
-            return RouteGeometry.distanceFromRoute(of: point, alongPolylines: [baseline])
+            return RouteGeometry.placement(of: point, on: baselineRoute).detourMeters
         }
         return median(samples)
     }

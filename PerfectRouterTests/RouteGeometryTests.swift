@@ -71,6 +71,33 @@ final class RouteGeometryTests: XCTestCase {
         XCTAssertEqual(d, 0, accuracy: 0.0001)
     }
 
+    func testPlacementMatchesSeparateAlongAndDetour() {
+        let line = [
+            CLLocationCoordinate2D(latitude: 0, longitude: 0),
+            CLLocationCoordinate2D(latitude: 0, longitude: 1),
+            CLLocationCoordinate2D(latitude: 0, longitude: 2)
+        ]
+        let point = CLLocationCoordinate2D(latitude: 0.02, longitude: 0.7)
+        let route = RouteGeometry.MeasuredRoute(polylines: [line])
+        let place = RouteGeometry.placement(of: point, on: route)
+        let along = RouteGeometry.distanceAlongRoute(of: point, alongPolylines: [line])
+        let detour = RouteGeometry.distanceFromRoute(of: point, alongPolylines: [line])
+        XCTAssertEqual(place.distanceAlong, along, accuracy: 0.01)
+        XCTAssertEqual(place.detourMeters, detour, accuracy: 0.01)
+        XCTAssertGreaterThan(place.distanceAlong, 1)
+        XCTAssertGreaterThan(place.detourMeters, 1)
+    }
+
+    func testPlacementOnEmptyRouteIsZero() {
+        let route = RouteGeometry.MeasuredRoute(polylines: [[]])
+        let place = RouteGeometry.placement(
+            of: CLLocationCoordinate2D(latitude: 1, longitude: 1),
+            on: route
+        )
+        XCTAssertEqual(place.distanceAlong, 0, accuracy: 0)
+        XCTAssertEqual(place.detourMeters, 0, accuracy: 0)
+    }
+
     // MARK: - Side of travel
 
     /// A west-to-east line along the equator: north of it is the traveler's

@@ -97,12 +97,29 @@ enum RouteGeometry {
         of coordinate: CLLocationCoordinate2D,
         alongPolylines polylines: [[CLLocationCoordinate2D]]
     ) -> CLLocationDistance {
-        guard let nearest = nearestProjection(of: coordinate, alongPolylines: polylines) else {
-            return 0
+        placement(of: coordinate, on: MeasuredRoute(polylines: polylines)).detourMeters
+    }
+
+    /// Mile mark and detour from one nearest-segment scan of a route that
+    /// has already been measured. An empty route is 0 and 0. `detourMeters`
+    /// is `CLLocation.distance(from:)` between the query and the projected
+    /// point, the same ruler `distanceFromRoute` uses.
+    struct RoutePlacement: Sendable {
+        var distanceAlong: CLLocationDistance
+        var detourMeters: CLLocationDistance
+    }
+
+    static func placement(
+        of coordinate: CLLocationCoordinate2D,
+        on route: MeasuredRoute
+    ) -> RoutePlacement {
+        guard let nearest = nearestProjection(of: coordinate, on: route) else {
+            return RoutePlacement(distanceAlong: 0, detourMeters: 0)
         }
-        return CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        let detour = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
             .distance(from: CLLocation(latitude: nearest.point.latitude,
                                        longitude: nearest.point.longitude))
+        return RoutePlacement(distanceAlong: nearest.distanceAlong, detourMeters: detour)
     }
 
     /// Polyline length in meters, summing the same segment distances
