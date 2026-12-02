@@ -7,11 +7,27 @@
 	<false/>
 	<key>NSPrivacyTrackingDomains</key>
 	<array/>
-	<!-- No data is collected from the device and sent off it. Location is used
-	     on-device to plan routes and is only handed to the system Maps/Google
-	     Maps apps when the rider taps Navigate or Share. -->
+	<!-- Planning sends precise coordinates off-device to Apple for routing
+	     (MKDirections), stop and place search (MKLocalSearch), geocoding
+	     (CLGeocoder), map snapshots (MKMapSnapshotter), and route rain risk
+	     (WeatherKit, Release only). Navigate/Share hand the same coordinates
+	     to Apple Maps or Google Maps. No account, so this is not linked to
+	     an identity and is not used for tracking. -->
 	<key>NSPrivacyCollectedDataTypes</key>
-	<array/>
+	<array>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypePreciseLocation</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+	</array>
 	<!-- Required-reason API declarations. -->
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
