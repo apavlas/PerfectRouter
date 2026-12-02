@@ -137,6 +137,24 @@ enum RouteGeometry {
         return total
     }
 
+    /// Whether any one segment is longer than `minimum`. Stops at the first
+    /// such segment. Uses the same `CLLocation.distance(from:)` ruler as
+    /// `length(of:)`, so a two-point line agrees with `length(of:) > minimum`.
+    static func containsSegment(
+        longerThan minimum: CLLocationDistance,
+        in coordinates: [CLLocationCoordinate2D]
+    ) -> Bool {
+        guard coordinates.count > 1 else { return false }
+        for index in 1..<coordinates.count {
+            let start = coordinates[index - 1]
+            let end = coordinates[index]
+            let span = CLLocation(latitude: start.latitude, longitude: start.longitude)
+                .distance(from: CLLocation(latitude: end.latitude, longitude: end.longitude))
+            if span > minimum { return true }
+        }
+        return false
+    }
+
     /// The coordinate `distance` meters along `polylines`, using the same
     /// segment lengths as `length(of:)`. The hotel search centers on this
     /// point. Nil only when the route has no coordinate at all.

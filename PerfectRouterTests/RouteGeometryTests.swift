@@ -98,6 +98,20 @@ final class RouteGeometryTests: XCTestCase {
         XCTAssertEqual(place.detourMeters, 0, accuracy: 0)
     }
 
+    func testContainsSegmentMatchesLengthAndStopsOnAShortLine() {
+        let point = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        XCTAssertFalse(RouteGeometry.containsSegment(longerThan: 1, in: [point]))
+        let line = [
+            CLLocationCoordinate2D(latitude: 0, longitude: 0),
+            CLLocationCoordinate2D(latitude: 0, longitude: 0.01)
+        ]
+        XCTAssertEqual(
+            RouteGeometry.containsSegment(longerThan: 1, in: line),
+            RouteGeometry.length(of: line) > 1
+        )
+        XCTAssertTrue(RouteGeometry.containsSegment(longerThan: 1, in: line))
+    }
+
     // MARK: - Side of travel
 
     /// A west-to-east line along the equator: north of it is the traveler's

@@ -3557,6 +3557,10 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         var missedTwistyLegs = 0
         let legCount = waypoints.count - 1
         let corridor = plannedCorridor
+        let corridorRoute: RouteGeometry.MeasuredRoute? =
+            routeStyle == .twisty && corridor.contains(where: { $0.count > 1 })
+                ? RouteGeometry.MeasuredRoute(polylines: corridor)
+                : nil
         // FUEL-10: road meters since the last fill on the line being built,
         // and whether that fill is a fuel stop on the route (not the start).
         let tank = fuelRangeMeters
@@ -3625,11 +3629,18 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
                         latitude: destination.coordinate.latitude,
                         longitude: destination.coordinate.longitude
                     ))
-                    let onCorridor = TwistyRouting.liesOnPlannedCorridor(
-                        from: origin.coordinate,
-                        to: destination.coordinate,
-                        polylines: corridor
-                    )
+                    let onCorridor: Bool
+                    if let corridorRoute {
+                        onCorridor = TwistyRouting.liesOnPlannedCorridor(
+                            from: origin.coordinate,
+                            to: destination.coordinate,
+                            on: corridorRoute,
+                            corridorStart: corridor.first?.first,
+                            corridorEnd: corridor.last?.last
+                        )
+                    } else {
+                        onCorridor = false
+                    }
                     let plan = TwistyRouting.fetchPlan(
                         straightMeters: straight,
                         liesOnPlannedCorridor: onCorridor
@@ -7347,7 +7358,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     nonisolated private static func polylinesAreMeasurable(
         _ polylines: [[CLLocationCoordinate2D]]
     ) -> Bool {
-        polylines.contains { RouteGeometry.length(of: $0) > 1 }
+        polylines.contains { RouteGeometry.containsSegment(longerThan: 1, in: $0) }
     }
 
     func refreshSuggestions() async {

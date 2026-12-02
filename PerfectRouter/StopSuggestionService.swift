@@ -217,7 +217,7 @@ struct StopSuggestionService {
         // Reading `MKPolyline` again from this search can return an empty
         // line, and every stop then projects to 0 m.
         let supplied = routePolylines ?? []
-        let legPolylines = supplied.contains(where: { RouteGeometry.length(of: $0) > 1 })
+        let legPolylines = supplied.contains(where: { RouteGeometry.containsSegment(longerThan: 1, in: $0) })
             ? supplied
             : legs.map { RouteGeometry.coordinates(of: $0.polyline) }
         let samples: [RouteSample]

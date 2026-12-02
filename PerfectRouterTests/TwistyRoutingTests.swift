@@ -173,6 +173,15 @@ final class TwistyRoutingTests: XCTestCase {
             polylines: [[start, end]]
         )
         XCTAssertTrue(split)
+        let measured = RouteGeometry.MeasuredRoute(polylines: [[start, end]])
+        let splitOnSharedRoute = TwistyRouting.liesOnPlannedCorridor(
+            from: start,
+            to: mid,
+            on: measured,
+            corridorStart: start,
+            corridorEnd: end
+        )
+        XCTAssertEqual(splitOnSharedRoute, split)
     }
 
     func testLegCacheKeyIgnoresTinyCoordinateNoise() {

@@ -331,8 +331,29 @@ enum TwistyRouting {
     ) -> Bool {
         guard let corridorStart = polylines.first?.first,
               let corridorEnd = polylines.last?.last else { return false }
-        let startGap = RouteGeometry.distanceFromRoute(of: start, alongPolylines: polylines)
-        let endGap = RouteGeometry.distanceFromRoute(of: end, alongPolylines: polylines)
+        return liesOnPlannedCorridor(
+            from: start,
+            to: end,
+            on: RouteGeometry.MeasuredRoute(polylines: polylines),
+            corridorStart: corridorStart,
+            corridorEnd: corridorEnd,
+            slackMeters: slackMeters
+        )
+    }
+
+    /// Same answer as the polyline overload, against a corridor measured
+    /// once for the whole replan. Gaps are detours from one placement each.
+    static func liesOnPlannedCorridor(
+        from start: CLLocationCoordinate2D,
+        to end: CLLocationCoordinate2D,
+        on route: RouteGeometry.MeasuredRoute,
+        corridorStart: CLLocationCoordinate2D?,
+        corridorEnd: CLLocationCoordinate2D?,
+        slackMeters: CLLocationDistance = plannedCorridorSlackMeters
+    ) -> Bool {
+        guard let corridorStart, let corridorEnd else { return false }
+        let startGap = RouteGeometry.placement(of: start, on: route).detourMeters
+        let endGap = RouteGeometry.placement(of: end, on: route).detourMeters
         guard startGap <= slackMeters, endGap <= slackMeters else { return false }
         let startIsEnd = meters(from: start, to: corridorStart) <= slackMeters
             || meters(from: start, to: corridorEnd) <= slackMeters
