@@ -162,6 +162,7 @@ struct RideAssistantView: View {
                 .padding(10)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                 .submitLabel(.send)
+                .disabled(session.isThinking)
                 .accessibilityIdentifier(AccessibilityID.askAssistantInput)
                 .onSubmit {
                     Task { await session.send(context: planner.rideContext()) }

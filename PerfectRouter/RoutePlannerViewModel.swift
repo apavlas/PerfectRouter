@@ -7643,6 +7643,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             distanceMiles: legs.isEmpty ? nil : totalDistanceMeters / AppSettings.metersPerMile,
             durationSeconds: legs.isEmpty ? nil : totalExpectedTravelTime,
             isCalculating: isCalculating,
+            isSearchingGas: isSearchingGas,
             fuelRangeMiles: fuelRangeMeters / AppSettings.metersPerMile,
             recommendedFuelStops: fuelStops.map {
                 RideContext.Stop(

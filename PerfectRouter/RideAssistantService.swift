@@ -152,7 +152,9 @@ enum RideAssistantService {
         lines.append("- Route style: \(context.routeStyle)")
         lines.append("- Tank range: \(formatDistance(miles: context.fuelRangeMiles, usesMetric: context.usesMetric))")
 
-        if context.recommendedFuelStops.isEmpty {
+        if context.recommendedFuelStops.isEmpty && context.isSearchingGas {
+            lines.append("- Recommended fuel stops: still searching along the route.")
+        } else if context.recommendedFuelStops.isEmpty {
             if let miles = context.distanceMiles, miles <= context.fuelRangeMiles {
                 lines.append("- Recommended fuel stops: none needed; the ride fits in one tank.")
             } else if context.hasPlannedRide {
@@ -230,7 +232,7 @@ enum RideAssistantService {
         if matches(q, ["maps", "navigate", "navigation", "google maps", "apple maps", "share"]) {
             return mapsAnswer(context)
         }
-        if matches(q, ["summar", "how far", "how long", "distance", "duration", "this ride", "this route", "my route", "my ride"]) {
+        if matches(q, ["summarize", "summary", "how far", "how long", "distance", "duration", "this ride", "this route", "my route", "my ride"]) {
             return summaryAnswer(context)
         }
         if matches(q, ["how do i", "how to", "what can", "what does perfectrouter", "using the app", "plan a ride", "plan a trip"]) {
@@ -386,6 +388,11 @@ enum RideAssistantService {
             return parts.joined(separator: " ")
         }
 
+        if context.isSearchingGas && context.recommendedFuelStops.isEmpty {
+            parts.append("Still searching for gas along the route. Ask again in a moment for recommended fill-ups.")
+            return parts.joined(separator: " ")
+        }
+
         if context.recommendedFuelStops.isEmpty {
             parts.append("No recommended fuel stop has been picked yet.")
         } else {
@@ -498,8 +505,16 @@ enum RideAssistantService {
         return text
     }
 
-    private static func matches(_ question: String, _ keywords: [String]) -> Bool {
-        keywords.contains { question.contains($0) }
+    /// Whole-word (or whole-phrase) match so "gas" does not fire inside
+    /// "Las Vegas" and "eat" does not fire inside "great".
+    static func matches(_ question: String, _ keywords: [String]) -> Bool {
+        keywords.contains { keyword in
+            if keyword.contains(" ") {
+                return question.contains(keyword)
+            }
+            let escaped = NSRegularExpression.escapedPattern(for: keyword)
+            return question.range(of: "\\b\(escaped)\\b", options: .regularExpression) != nil
+        }
     }
 }
 
@@ -543,7 +558,13 @@ final class RideAssistantSession {
         } catch {
             errorMessage = error.localizedDescription
             messages.removeAll { $0.id == userTurn.id }
-            input = text
+            input = Self.inputAfterFailedSend(currentInput: input, failedQuestion: text)
         }
+    }
+
+    /// Restores the failed question only when the composer is still empty, so a
+    /// follow-up typed while the request was in flight is not overwritten.
+    nonisolated static func inputAfterFailedSend(currentInput: String, failedQuestion: String) -> String {
+        currentInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? failedQuestion : currentInput
     }
 }

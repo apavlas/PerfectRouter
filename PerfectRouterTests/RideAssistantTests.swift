@@ -174,6 +174,44 @@ final class RideAssistantTests: XCTestCase {
         XCTAssertTrue(reply.contains("on-device assistant"))
     }
 
+    func testSubstringKeywordsDoNotStealTheTopic() {
+        let vegas = RideAssistantService.localAnswer(question: "Is Las Vegas nearby?", context: sample)
+        XCTAssertFalse(vegas.contains("Shell on I-20"))
+        let great = RideAssistantService.localAnswer(question: "Is this a great day?", context: sample)
+        XCTAssertFalse(great.contains("The Varsity"))
+        XCTAssertTrue(RideAssistantService.matches("where should i stop for fuel?", ["fuel", "gas"]))
+        XCTAssertFalse(RideAssistantService.matches("las vegas", ["gas"]))
+        XCTAssertFalse(RideAssistantService.matches("great day", ["eat"]))
+    }
+
+    func testSearchingGasDoesNotClaimNoFuelStops() {
+        let searching = RideContext(
+            waypoints: ["Current Location", "Atlanta, GA"],
+            distanceMiles: 145,
+            durationSeconds: 2.5 * 3600,
+            isCalculating: false,
+            isSearchingGas: true,
+            fuelRangeMiles: 100,
+            recommendedFuelStops: [],
+            hasFuelGap: false,
+            rainWarning: nil,
+            isCheckingWeather: false,
+            selectedCategory: "Gas",
+            suggestedStops: [],
+            gasStationCount: 0,
+            savedRouteNames: [],
+            recentRideNames: [],
+            errorMessage: nil
+        )
+        let block = RideAssistantService.contextBlock(for: searching)
+        XCTAssertTrue(block.contains("still searching along the route"))
+        XCTAssertFalse(block.contains("none selected"))
+        XCTAssertFalse(block.contains("none needed"))
+        let reply = RideAssistantService.localAnswer(question: "Where should I stop for fuel?", context: searching)
+        XCTAssertTrue(reply.contains("Still searching for gas"))
+        XCTAssertFalse(reply.contains("No recommended fuel stop has been picked yet"))
+    }
+
     func testEmptyQuestionThrows() async {
         do {
             _ = try await RideAssistantService.answer(
@@ -242,6 +280,21 @@ final class RideAssistantTests: XCTestCase {
         XCTAssertEqual(empty.suggestedQuestions.first, "How do I plan a ride?")
         XCTAssertTrue(sample.suggestedQuestions.contains("Summarize this ride"))
         XCTAssertTrue(sample.suggestedQuestions.contains("Do I need rain gear?"))
+    }
+
+    func testFailedSendKeepsTypedFollowUp() {
+        XCTAssertEqual(
+            RideAssistantSession.inputAfterFailedSend(currentInput: "", failedQuestion: "Where should I stop for fuel?"),
+            "Where should I stop for fuel?"
+        )
+        XCTAssertEqual(
+            RideAssistantSession.inputAfterFailedSend(currentInput: "  ", failedQuestion: "Where should I stop for fuel?"),
+            "Where should I stop for fuel?"
+        )
+        XCTAssertEqual(
+            RideAssistantSession.inputAfterFailedSend(currentInput: "Do I need rain gear?", failedQuestion: "Where should I stop for fuel?"),
+            "Do I need rain gear?"
+        )
     }
 }
 

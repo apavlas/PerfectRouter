@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import threading
 import unittest
@@ -46,6 +47,7 @@ class RideContext:
     distance_miles: float | None = None
     duration_seconds: float | None = None
     is_calculating: bool = False
+    is_searching_gas: bool = False
     fuel_range_miles: float = 100.0
     recommended_fuel_stops: list[Stop] = field(default_factory=list)
     has_fuel_gap: bool = False
@@ -160,7 +162,9 @@ def context_block(context: RideContext) -> str:
     lines.append(f"- Route style: {context.route_style}")
     lines.append(f"- Tank range: {format_distance(context.fuel_range_miles, context.uses_metric)}")
 
-    if not context.recommended_fuel_stops:
+    if not context.recommended_fuel_stops and context.is_searching_gas:
+        lines.append("- Recommended fuel stops: still searching along the route.")
+    elif not context.recommended_fuel_stops:
         if context.distance_miles is not None and context.distance_miles <= context.fuel_range_miles:
             lines.append("- Recommended fuel stops: none needed; the ride fits in one tank.")
         elif context.has_planned_ride:
@@ -243,7 +247,15 @@ def system_prompt(context: RideContext) -> str:
 
 
 def _matches(question: str, keywords: list[str]) -> bool:
-    return any(k in question for k in keywords)
+    for keyword in keywords:
+        if " " in keyword:
+            if keyword in question:
+                return True
+            continue
+        pattern = r"(?<![a-z0-9])" + re.escape(keyword) + r"(?![a-z0-9])"
+        if re.search(pattern, question):
+            return True
+    return False
 
 
 def local_answer(question: str, context: RideContext) -> str:
@@ -258,7 +270,7 @@ def local_answer(question: str, context: RideContext) -> str:
         return history_answer(context)
     if _matches(q, ["maps", "navigate", "navigation", "google maps", "apple maps", "share"]):
         return maps_answer(context)
-    if _matches(q, ["summar", "how far", "how long", "distance", "duration", "this ride", "this route", "my route", "my ride"]):
+    if _matches(q, ["summarize", "summary", "how far", "how long", "distance", "duration", "this ride", "this route", "my route", "my ride"]):
         return summary_answer(context)
     if _matches(q, ["how do i", "how to", "what can", "what does perfectrouter", "using the app", "plan a ride", "plan a trip"]):
         return help_answer()
@@ -314,6 +326,11 @@ def fuel_answer(context: RideContext) -> str:
         parts.append(
             f"This ride is {format_distance(context.distance_miles, context.uses_metric)}, so it fits in one tank — "
             "no fuel stop is required."
+        )
+        return " ".join(parts)
+    if context.is_searching_gas and not context.recommended_fuel_stops:
+        parts.append(
+            "Still searching for gas along the route. Ask again in a moment for recommended fill-ups."
         )
         return " ".join(parts)
     if not context.recommended_fuel_stops:
@@ -508,6 +525,10 @@ class RideAssistantTests(unittest.TestCase):
         planner = (APP / "RoutePlannerViewModel.swift").read_text()
         self.assertIn("func rideContext()", planner)
         self.assertIn("coordinates stay on-device", planner)
+        self.assertIn("isSearchingGas:", planner)
+
+        context = (APP / "RideContext.swift").read_text()
+        self.assertIn("isSearchingGas", context)
 
     def test_formatters(self) -> None:
         self.assertEqual(format_miles(9.4), "9.4 mi")
@@ -592,6 +613,31 @@ class RideAssistantTests(unittest.TestCase):
         reply = local_answer("Write me a poem about taxes", SAMPLE_RIDE)
         self.assertIn("Current Location → Atlanta, GA", reply)
         self.assertIn("on-device assistant", reply)
+
+    def test_substring_keywords_do_not_steal_the_topic(self) -> None:
+        vegas = local_answer("Is Las Vegas nearby?", SAMPLE_RIDE)
+        self.assertNotIn("Shell on I-20", vegas)
+        self.assertFalse(_matches("las vegas", ["gas"]))
+        self.assertTrue(_matches("where should i stop for fuel?", ["fuel", "gas"]))
+        great = local_answer("Is this a great day?", SAMPLE_RIDE)
+        self.assertNotIn("The Varsity", great)
+        self.assertFalse(_matches("great day", ["eat"]))
+
+    def test_searching_gas_does_not_claim_no_fuel_stops(self) -> None:
+        searching = RideContext(
+            waypoints=["Current Location", "Atlanta, GA"],
+            distance_miles=145.0,
+            duration_seconds=2.5 * 3600,
+            fuel_range_miles=100.0,
+            is_searching_gas=True,
+        )
+        block = context_block(searching)
+        self.assertIn("still searching along the route", block)
+        self.assertNotIn("none selected", block)
+        self.assertNotIn("none needed", block)
+        reply = local_answer("Where should I stop for fuel?", searching)
+        self.assertIn("Still searching for gas", reply)
+        self.assertNotIn("No recommended fuel stop has been picked yet", reply)
 
     def test_mock_live_model_call(self) -> None:
         captured: dict[str, Any] = {}

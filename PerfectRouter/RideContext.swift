@@ -18,6 +18,8 @@ struct RideContext: Equatable, Sendable {
     var distanceMiles: Double?
     var durationSeconds: Double?
     var isCalculating: Bool
+    /// True while the corridor gas search is still in flight.
+    var isSearchingGas: Bool = false
     /// Tank range currently set on the Plan Ride slider.
     var fuelRangeMiles: Double
     var recommendedFuelStops: [Stop]
