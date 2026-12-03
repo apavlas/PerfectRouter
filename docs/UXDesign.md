@@ -66,7 +66,8 @@ flowchart TD
     Sheet --> WaySec[Route waypoints - reorder / delete]
     Sheet --> SuggestSec[Suggested stops for category]
     Sheet --> SavedSec[Saved routes]
-    Sheet --> Toolbar[Toolbar: Save + Share]
+    Sheet --> AskSec[Ask PerfectRouter]
+    Sheet --> Toolbar[Toolbar: Save + Share + Ask]
 ```
 
 ### 3.1 Map screen

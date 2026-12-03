@@ -105,6 +105,11 @@ At a product level, the key journeys are:
 - A ride serializes to a `SharedRoute` and encodes into a `perfectrouter://route?data=...` base64url link, with a human-readable share message.
 - Importing reconstructs waypoints + suggested stops and opens on the sender's category.
 
+### 5.9 Ride assistant (Ask PerfectRouter)
+- Plan Ride opens an in-app chat grounded in a snapshot of the current ride (stop names, distance, tank range, recommended fuel stops, rain warning, suggested stops, saved routes, ride history). Coordinates stay on-device.
+- No API key: on-device answers from that snapshot. Optional OpenAI-compatible Chat Completions key in Settings (or `PERFECTROUTER_OPENAI_API_KEY` / `OPENAI_API_KEY`) for a live model using the same snapshot.
+- Source: `RideAssistantService`, `RideContext`, `RoutePlannerViewModel.rideContext()`. Ported from `apavlas/MotoRoute` (unrelated git history; copied, not merged).
+
 ### Tuning knobs (for product/engineering tuning)
 - `StopSuggestionService.sampleIntervalMeters` - search density along the route.
 - `StopSuggestionService.corridorRadiusMeters` - how far off-route a stop may be.

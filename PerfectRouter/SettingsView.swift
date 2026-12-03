@@ -17,6 +17,15 @@ struct SettingsView: View {
     @AppStorage(AppSettings.Keys.twistyPavedOnly)
     private var twistyPavedOnly = AppSettings.twistyPavedOnlyDefault
 
+    @AppStorage(AppSettings.Keys.assistantAPIKey)
+    private var assistantAPIKey = ""
+
+    @AppStorage(AppSettings.Keys.assistantBaseURL)
+    private var assistantBaseURL = ""
+
+    @AppStorage(AppSettings.Keys.assistantModel)
+    private var assistantModel = ""
+
     @Environment(\.dismiss) private var dismiss
     private var proStore = ProStore.shared
     @State private var showingPaywall = false
@@ -104,6 +113,27 @@ struct SettingsView: View {
                     Text("Suggestion Density")
                 } footer: {
                     Text("How far apart stops are searched along the route. Smaller finds more but uses more lookups.")
+                }
+
+                Section {
+                    SecureField("sk-… or leave blank", text: $assistantAPIKey)
+                        .textContentType(.password)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .accessibilityIdentifier("settings.assistantAPIKey")
+                    TextField("gpt-4o-mini", text: $assistantModel)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .accessibilityIdentifier("settings.assistantModel")
+                    TextField("https://api.openai.com/v1", text: $assistantBaseURL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("settings.assistantBaseURL")
+                } header: {
+                    Text("Ride Assistant")
+                } footer: {
+                    Text("Optional. Stored on this device and used only to send your question plus a snapshot of the current ride (stop names, distance, fuel plan, weather warning) to an OpenAI-compatible Chat Completions API. Leave the key blank to use on-device answers. Default model is gpt-4o-mini; default URL is https://api.openai.com/v1. A local server such as Ollama works if you set the base URL to its /v1 endpoint. You can also set PERFECTROUTER_OPENAI_API_KEY or OPENAI_API_KEY in the Xcode scheme.")
                 }
             }
             .navigationTitle("Settings")

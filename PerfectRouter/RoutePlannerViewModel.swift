@@ -7632,6 +7632,46 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         savedRouteStore.save(savedRoutes)
     }
 
+    // MARK: - Ride assistant
+
+    /// Snapshot of the current ride and light history for Ask PerfectRouter.
+    /// Stop names and mileages only — coordinates stay on-device.
+    func rideContext() -> RideContext {
+        let recent = rideLogStore.load().prefix(8).map(\.name)
+        return RideContext(
+            waypoints: waypoints.map(\.name),
+            distanceMiles: legs.isEmpty ? nil : totalDistanceMeters / AppSettings.metersPerMile,
+            durationSeconds: legs.isEmpty ? nil : totalExpectedTravelTime,
+            isCalculating: isCalculating,
+            isSearchingGas: isSearchingGas,
+            fuelRangeMiles: fuelRangeMeters / AppSettings.metersPerMile,
+            recommendedFuelStops: fuelStops.map {
+                RideContext.Stop(
+                    name: $0.name,
+                    milesFromStart: $0.distanceAlongRoute / AppSettings.metersPerMile,
+                    category: StopCategory.gas.rawValue
+                )
+            },
+            hasFuelGap: hasFuelGap,
+            rainWarning: rainWarning,
+            isCheckingWeather: isCheckingWeather,
+            selectedCategory: selectedCategory.rawValue,
+            suggestedStops: suggestedStops.prefix(8).map {
+                RideContext.Stop(
+                    name: $0.name,
+                    milesFromStart: $0.distanceAlongRoute / AppSettings.metersPerMile,
+                    category: $0.category.rawValue
+                )
+            },
+            gasStationCount: gasStations.count,
+            savedRouteNames: savedRoutes.map(\.name),
+            recentRideNames: Array(recent),
+            errorMessage: errorMessage,
+            routeStyle: routeStyle.rawValue,
+            usesMetric: AppSettings.usesMetricUnits
+        )
+    }
+
     // MARK: - Rider groups
 
     /// Creates a new, empty rider group with the given name (falling back to a

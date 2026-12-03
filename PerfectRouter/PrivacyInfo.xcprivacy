@@ -12,7 +12,10 @@
 	     (CLGeocoder), map snapshots (MKMapSnapshotter), and route rain risk
 	     (WeatherKit, Release only). Navigate/Share hand the same coordinates
 	     to Apple Maps or Google Maps. No account, so this is not linked to
-	     an identity and is not used for tracking. -->
+	     an identity and is not used for tracking. Ask PerfectRouter, when an
+	     API key is set, sends the question plus a ride snapshot (stop names,
+	     distance, fuel plan, weather warning — not coordinates) to the
+	     configured Chat Completions endpoint. -->
 	<key>NSPrivacyCollectedDataTypes</key>
 	<array>
 		<dict>
@@ -27,13 +30,26 @@
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
 			</array>
 		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeOtherUserContent</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
 	</array>
 	<!-- Required-reason API declarations. -->
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
 		<dict>
-			<!-- Rider preferences (tank range, route style, suggestion density)
-			     are stored in UserDefaults and read back by this same app. -->
+			<!-- Rider preferences (tank range, route style, suggestion density,
+			     optional Ride Assistant API settings) are stored in UserDefaults
+			     and read back by this same app. -->
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
 			<key>NSPrivacyAccessedAPITypeReasons</key>
