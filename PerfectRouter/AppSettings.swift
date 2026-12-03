@@ -38,6 +38,10 @@ enum AppSettings {
         static let hasCompletedFirstRun = "settings.hasCompletedFirstRun"
         /// The `safetyNoticeVersion` the rider last acknowledged. 0: never.
         static let acknowledgedSafetyNoticeVersion = "settings.acknowledgedSafetyNoticeVersion"
+        /// Optional OpenAI-compatible key for Ask PerfectRouter. Empty: on-device.
+        static let assistantAPIKey = "settings.assistantAPIKey"
+        static let assistantBaseURL = "settings.assistantBaseURL"
+        static let assistantModel = "settings.assistantModel"
     }
 
     /// The safety notice's current wording. Raise it when the wording changes

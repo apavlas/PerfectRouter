@@ -34,6 +34,11 @@ enum AccessibilityID {
     static func rideDayOverLimit(_ day: Int) -> String { "rideDayOverLimit.\(day)" }
     static func hotelDay(_ day: Int) -> String { "hotelDay.\(day)" }
     static let navigate = "navigate"
+    /// Plan Ride row that opens Ask PerfectRouter.
+    static let askAssistant = "askAssistant"
+    static let askAssistantInput = "askAssistant.input"
+    static let askAssistantSend = "askAssistant.send"
+    static let askAssistantError = "askAssistant.error"
     static let rideHighlights = "rideHighlights"
     /// Suggested Gas header. The label includes the count and expanded or collapsed.
     static let gasListHeader = "gasListHeader"

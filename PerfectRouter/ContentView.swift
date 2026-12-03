@@ -80,6 +80,7 @@ struct ContentView: View {
     @State private var saveRouteName = ""
     @State private var showingSettings = false
     @State private var showingHistory = false
+    @State private var showingAssistant = false
     /// The Pro feature whose paywall is open. Nil: no paywall.
     @State private var paywallFeature: ProFeature?
     private var proStore = ProStore.shared
@@ -683,6 +684,7 @@ struct ContentView: View {
                     onLoad: loadSaved,
                     onLocked: { paywallFeature = .saveAndShare }
                 )
+                RideAssistantEntryRow { showingAssistant = true }
             }
             .accessibilityIdentifier("planningList")
             .sheet(item: Binding(
@@ -786,6 +788,11 @@ struct ContentView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Button {
+                            showingAssistant = true
+                        } label: {
+                            Label("Ask PerfectRouter", systemImage: "sparkles")
+                        }
+                        Button {
                             showingSettings = true
                         } label: {
                             Label("Settings", systemImage: "gearshape")
@@ -854,6 +861,9 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showingHistory) {
                 RideHistoryView()
+            }
+            .sheet(isPresented: $showingAssistant) {
+                RideAssistantView(planner: viewModel)
             }
             .sheet(isPresented: $showingShareRide) {
                 ShareRideView(viewModel: viewModel)
