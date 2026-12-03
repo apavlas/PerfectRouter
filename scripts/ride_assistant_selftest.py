@@ -252,7 +252,7 @@ def _matches(question: str, keywords: list[str]) -> bool:
             if keyword in question:
                 return True
             continue
-        pattern = r"(?<![a-z0-9])" + re.escape(keyword) + r"(?![a-z0-9])"
+        pattern = r"(?<![a-z0-9])" + re.escape(keyword) + r"[a-z]*(?![a-z0-9])"
         if re.search(pattern, question):
             return True
     return False
@@ -508,6 +508,7 @@ class RideAssistantTests(unittest.TestCase):
             "gpt-4o-mini",
             "Do not invent gas stations",
             "perfectrouter://",
+            r"\\b\(escaped)[a-z]*\\b",
         ):
             self.assertIn(needle, source, f"missing {needle!r} in RideAssistantService.swift")
         self.assertNotIn("MotoRoute", source)
@@ -622,6 +623,19 @@ class RideAssistantTests(unittest.TestCase):
         great = local_answer("Is this a great day?", SAMPLE_RIDE)
         self.assertNotIn("The Varsity", great)
         self.assertFalse(_matches("great day", ["eat"]))
+        self.assertTrue(_matches("will it be raining?", ["rain"]))
+        self.assertTrue(_matches("any restaurants nearby?", ["restaurant"]))
+        self.assertTrue(_matches("need gasoline?", ["gas"]))
+        self.assertTrue(_matches("any suggested stops?", ["suggest"]))
+        self.assertTrue(_matches("any suggestions?", ["suggest"]))
+        raining = local_answer("Will it be raining?", SAMPLE_RIDE)
+        self.assertIn("40%", raining)
+        restaurants = local_answer("Any restaurants along the way?", SAMPLE_RIDE)
+        self.assertIn("The Varsity", restaurants)
+        gasoline = local_answer("Do I need gasoline?", SAMPLE_RIDE)
+        self.assertIn("Shell on I-20", gasoline)
+        suggested = local_answer("Any suggested stops?", SAMPLE_RIDE)
+        self.assertIn("The Varsity", suggested)
 
     def test_searching_gas_does_not_claim_no_fuel_stops(self) -> None:
         searching = RideContext(

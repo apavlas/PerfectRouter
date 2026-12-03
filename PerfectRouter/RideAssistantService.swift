@@ -505,15 +505,16 @@ enum RideAssistantService {
         return text
     }
 
-    /// Whole-word (or whole-phrase) match so "gas" does not fire inside
-    /// "Las Vegas" and "eat" does not fire inside "great".
+    /// Word-start match so "gas" does not fire inside "Las Vegas" and "eat"
+    /// does not fire inside "great", while inflections like raining,
+    /// restaurants, gasoline, and suggested still route.
     static func matches(_ question: String, _ keywords: [String]) -> Bool {
         keywords.contains { keyword in
             if keyword.contains(" ") {
                 return question.contains(keyword)
             }
             let escaped = NSRegularExpression.escapedPattern(for: keyword)
-            return question.range(of: "\\b\(escaped)\\b", options: .regularExpression) != nil
+            return question.range(of: "\\b\(escaped)[a-z]*\\b", options: .regularExpression) != nil
         }
     }
 }

@@ -182,6 +182,19 @@ final class RideAssistantTests: XCTestCase {
         XCTAssertTrue(RideAssistantService.matches("where should i stop for fuel?", ["fuel", "gas"]))
         XCTAssertFalse(RideAssistantService.matches("las vegas", ["gas"]))
         XCTAssertFalse(RideAssistantService.matches("great day", ["eat"]))
+        XCTAssertTrue(RideAssistantService.matches("will it be raining?", ["rain"]))
+        XCTAssertTrue(RideAssistantService.matches("any restaurants nearby?", ["restaurant"]))
+        XCTAssertTrue(RideAssistantService.matches("need gasoline?", ["gas"]))
+        XCTAssertTrue(RideAssistantService.matches("any suggested stops?", ["suggest"]))
+        XCTAssertTrue(RideAssistantService.matches("any suggestions?", ["suggest"]))
+        let raining = RideAssistantService.localAnswer(question: "Will it be raining?", context: sample)
+        XCTAssertTrue(raining.contains("40%"))
+        let restaurants = RideAssistantService.localAnswer(question: "Any restaurants along the way?", context: sample)
+        XCTAssertTrue(restaurants.contains("The Varsity"))
+        let gasoline = RideAssistantService.localAnswer(question: "Do I need gasoline?", context: sample)
+        XCTAssertTrue(gasoline.contains("Shell on I-20"))
+        let suggested = RideAssistantService.localAnswer(question: "Any suggested stops?", context: sample)
+        XCTAssertTrue(suggested.contains("The Varsity"))
     }
 
     func testSearchingGasDoesNotClaimNoFuelStops() {
