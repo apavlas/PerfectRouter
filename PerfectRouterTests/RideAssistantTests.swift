@@ -52,7 +52,8 @@ final class RideAssistantTests: XCTestCase {
     func testFormatters() {
         XCTAssertEqual(RideAssistantService.formatMiles(9.4), "9.4 mi")
         XCTAssertEqual(RideAssistantService.formatMiles(145.2), "145 mi")
-        XCTAssertEqual(RideAssistantService.formatDistance(miles: 9.4, usesMetric: true), "15.1 km")
+        // 9.4 mi is 15.13 km; same rule as miles: one decimal under 10, whole units at 10+.
+        XCTAssertEqual(RideAssistantService.formatDistance(miles: 9.4, usesMetric: true), "15 km")
         XCTAssertEqual(RideAssistantService.formatDuration(2.5 * 3600), "2h 30m")
         XCTAssertEqual(RideAssistantService.formatDuration(45 * 60), "45 min")
     }
