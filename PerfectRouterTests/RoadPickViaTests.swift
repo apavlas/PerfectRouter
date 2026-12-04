@@ -1,4 +1,5 @@
 import CoreLocation
+import MapKit
 import XCTest
 @testable import PerfectRouter
 
@@ -444,6 +445,54 @@ final class RoadPickUndoTests: XCTestCase {
         guard held else { return }
         viewModel.removeRoadPickVia(via.id)
         XCTAssertNotEqual(viewModel.roadPickSearch, token)
+        directions.releaseProbe()
+        await viewModel.waitForRoadPickGesture()
+
+        XCTAssertFalse(viewModel.waypoints.contains(where: \.isRoadPickVia))
+        XCTAssertTrue(directions.probeWasCancelled)
+    }
+
+    /// Undo is offered on the toast after a via is accepted. If the rider
+    /// long-presses again and taps Undo while that snap is still waiting,
+    /// the late probe must not put a via back on the restored route.
+    func testUndoRetiresTheInFlightSnapSoItCannotInsertTheViaAgain() async {
+        let directions = ScriptedRoadDirections()
+        let viewModel = RoutePlannerViewModel(stopSearch: EmptyCorridorSearch(), directions: directions)
+        viewModel.roadPickEnabledOverride = true
+        let start = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let end = RoadPick.offset(start, northMeters: 0, eastMeters: 5_000)
+        let mid = RoadPick.offset(start, northMeters: 0, eastMeters: 2_500)
+        let press = RoadPick.offset(mid, northMeters: 10, eastMeters: 0)
+        directions.nearRoad = [start, end]
+        directions.farRoad = [start, end]
+        viewModel.waypoints = [
+            Waypoint(name: "Start", coordinate: start),
+            Waypoint(name: "End", coordinate: end),
+        ]
+        viewModel.legs = [RoadPickProbeSupport.route(from: start, to: end, seconds: 600)]
+
+        // Accept a via on the line so the toast holds an undo snapshot.
+        viewModel.commitRoadPickViaForTesting(
+            Waypoint(name: "Via", coordinate: mid),
+            at: 1,
+            offRouteMeters: 0
+        )
+        await viewModel.waitForRouteCalculationForTesting()
+        XCTAssertTrue(viewModel.waypoints.contains(where: \.isRoadPickVia))
+        XCTAssertEqual(viewModel.roadPickToast?.offersUndo, true)
+
+        // A new press starts a snap that is held in flight.
+        directions.holdFirstShortHop = true
+        viewModel.pickRoad(at: press)
+        let token = viewModel.roadPickSearch
+        let held = await Self.probeHeld(directions, within: .seconds(2))
+        defer { directions.releaseProbe() }
+        XCTAssertTrue(held)
+        guard held else { return }
+
+        viewModel.undoRoadPick()
+        XCTAssertNotEqual(viewModel.roadPickSearch, token)
+        XCTAssertEqual(viewModel.waypoints.map(\.name), ["Start", "End"])
         directions.releaseProbe()
         await viewModel.waitForRoadPickGesture()
 
