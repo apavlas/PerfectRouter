@@ -73,21 +73,10 @@ enum RoadPick {
     /// turnaround the ride already had, miles away, is left alone.
     static let reversalNeighborhoodMeters: CLLocationDistance = 1_500
 
-    /// A point this close to the previous route is still on it.
-    static let onRouteMeters: CLLocationDistance = 40
-
-    /// Leaving the previous route and rejoining within this distance,
-    /// measured along that route, is a spur. Farther apart, it is a
-    /// different road the rider asked for.
-    static let rejoinWindowMeters: CLLocationDistance = 250
-
-    /// Length of a spur above this multiple of the straight-out detour
-    /// (twice the via's distance off the previous route) is not a clean
-    /// pass. Going out to the via and straight back lands near 1×. A loop
-    /// that wanders well past that out-and-back exceeds this. A long
-    /// alternate rejoins outside `rejoinWindowMeters`, so the ratio is
-    /// not applied to it.
-    static let detourRatioLimit: Double = 3
+    /// An out-and-back shorter than this, each way, is the snap glitch
+    /// AC 6 is meant to catch. A longer doubled stretch is a fair detour:
+    /// the rider asked to go there, and the toast shows the cost.
+    static let shortOutAndBackMeters: CLLocationDistance = 1_000
 
     static func meters(
         _ a: CLLocationCoordinate2D,
@@ -175,48 +164,15 @@ enum RoadPick {
         via: CLLocationCoordinate2D,
         viaOffRouteMeters: CLLocationDistance
     ) -> Bool {
+        _ = viaOffRouteMeters
         guard updated.count >= 2 else { return false }
         let previousOverlap = oppositeOverlap(near: via, on: previous)
         let addedReversal = oppositeOverlap(near: via, on: updated) - previousOverlap
-        if addedReversal > minimumBacktrackMeters,
-           addedReversal > previousOverlap * 0.25 {
-            return true
-        }
-        return spurExceedsStraightOut(
-            previous: previous,
-            updated: updated,
-            viaOffRouteMeters: viaOffRouteMeters
-        )
-    }
-
-    // MARK: - Spur
-
-    /// A run off the previous route that rejoins within `rejoinWindowMeters`
-    /// and is longer than `detourRatioLimit` times the out-and-back.
-    private static func spurExceedsStraightOut(
-        previous: [CLLocationCoordinate2D],
-        updated: [CLLocationCoordinate2D],
-        viaOffRouteMeters: CLLocationDistance
-    ) -> Bool {
-        guard previous.count >= 2, updated.count >= 2 else { return false }
-        let straightOut = 2 * max(viaOffRouteMeters.isFinite ? viaOffRouteMeters : 0, 1)
-        let limit = detourRatioLimit * straightOut
-        let origin = updated[0]
-        let old = pieces(of: previous, origin: origin)
-        guard !old.isEmpty else { return false }
-        let index = Grid(pieces: old, cell: onRouteMeters)
-        let samples = classify(
-            resampled(updated, spacing: reversalSampleSpacingMeters),
-            old: old,
-            index: index,
-            origin: origin
-        )
-        for run in excursions(in: samples, old: old, origin: origin) {
-            let gap = abs(run.rejoinAlong - run.leaveAlong)
-            guard gap <= rejoinWindowMeters else { continue }
-            if run.length > limit { return true }
-        }
-        return false
+        // `oppositeOverlap` counts both directions, so half is the
+        // one-way length of the doubled stretch.
+        let addedEachWay = addedReversal / 2
+        return addedEachWay > minimumBacktrackMeters
+            && addedEachWay < shortOutAndBackMeters
     }
 
     // MARK: - Opposite overlap near the via
@@ -316,18 +272,6 @@ enum RoadPick {
     private struct Cell: Hashable {
         var x: Int
         var y: Int
-    }
-
-    private struct Sample {
-        var coordinate: CLLocationCoordinate2D
-        var off: Double
-        var alongOld: Double
-    }
-
-    private struct Excursion {
-        var length: Double
-        var leaveAlong: Double
-        var rejoinAlong: Double
     }
 
     /// Local meters around `origin`. Accurate at the scale of a road
@@ -455,21 +399,6 @@ enum RoadPick {
             self.buckets = buckets
         }
 
-        func neighbors(of point: Flat, radius: Int) -> [Int] {
-            let cx = Int(floor(point.x / cell))
-            let cy = Int(floor(point.y / cell))
-            var hits: [Int] = []
-            var seen = Set<Int>()
-            for dx in -radius...radius {
-                for dy in -radius...radius {
-                    for index in buckets[Cell(x: cx + dx, y: cy + dy)] ?? [] {
-                        if seen.insert(index).inserted { hits.append(index) }
-                    }
-                }
-            }
-            return hits
-        }
-
         /// Every piece stored in a cell within `radius` cells of any cell
         /// the given piece crosses.
         func neighbors(along piece: Piece, radius: Int) -> [Int] {
@@ -493,97 +422,4 @@ enum RoadPick {
         }
     }
 
-    private static func classify(
-        _ coordinates: [CLLocationCoordinate2D],
-        old: [Piece],
-        index: Grid,
-        origin: CLLocationCoordinate2D
-    ) -> [Sample] {
-        coordinates.map { coordinate in
-            let point = flat(coordinate, origin: origin)
-            var best = (off: Double.infinity, along: 0.0)
-            for pieceIndex in index.neighbors(of: point, radius: 3) {
-                let piece = old[pieceIndex]
-                var t = 0.0
-                let len2 = piece.dx * piece.dx + piece.dy * piece.dy
-                if len2 > 0 {
-                    t = ((point.x - piece.ax) * piece.dx + (point.y - piece.ay) * piece.dy) / len2
-                    t = min(1, max(0, t))
-                }
-                let dx = point.x - (piece.ax + t * piece.dx)
-                let dy = point.y - (piece.ay + t * piece.dy)
-                let off = hypot(dx, dy)
-                if off < best.off {
-                    best = (off, piece.cumulative + t * piece.length)
-                }
-            }
-            if best.off == .infinity {
-                best = projection(of: coordinate, onto: old, origin: origin)
-            }
-            return Sample(coordinate: coordinate, off: best.off, alongOld: best.along)
-        }
-    }
-
-    private static func projection(
-        of coordinate: CLLocationCoordinate2D,
-        onto pieces: [Piece],
-        origin: CLLocationCoordinate2D
-    ) -> (off: Double, along: Double) {
-        let point = flat(coordinate, origin: origin)
-        var best = (off: Double.infinity, along: 0.0)
-        for piece in pieces {
-            var t = 0.0
-            let len2 = piece.dx * piece.dx + piece.dy * piece.dy
-            if len2 > 0 {
-                t = ((point.x - piece.ax) * piece.dx + (point.y - piece.ay) * piece.dy) / len2
-                t = min(1, max(0, t))
-            }
-            let dx = point.x - (piece.ax + t * piece.dx)
-            let dy = point.y - (piece.ay + t * piece.dy)
-            let off = hypot(dx, dy)
-            if off < best.off {
-                best = (off, piece.cumulative + t * piece.length)
-            }
-        }
-        return best
-    }
-
-    private static func excursions(
-        in samples: [Sample],
-        old: [Piece],
-        origin: CLLocationCoordinate2D
-    ) -> [Excursion] {
-        var runs: [Excursion] = []
-        var current: [Sample] = []
-        var leave = 0.0
-        func close(_ rejoin: Double) {
-            guard current.count >= 2 else {
-                current = []
-                return
-            }
-            var length = 0.0
-            for index in 1..<current.count {
-                length += meters(current[index - 1].coordinate, current[index].coordinate)
-            }
-            runs.append(Excursion(length: length, leaveAlong: leave, rejoinAlong: rejoin))
-            current = []
-        }
-        for (index, sample) in samples.enumerated() {
-            if sample.off > onRouteMeters {
-                if current.isEmpty {
-                    leave = index > 0 ? samples[index - 1].alongOld : sample.alongOld
-                    if index > 0 { current.append(samples[index - 1]) }
-                }
-                current.append(sample)
-            } else if !current.isEmpty {
-                current.append(sample)
-                close(sample.alongOld)
-            }
-        }
-        if !current.isEmpty, let last = current.last {
-            let rejoin = projection(of: last.coordinate, onto: old, origin: origin).along
-            close(rejoin)
-        }
-        return runs
-    }
 }
