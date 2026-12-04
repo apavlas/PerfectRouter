@@ -5,45 +5,40 @@ import XCTest
 /// wording version, including to riders who finished first-run earlier.
 final class SafetyNoticeTests: XCTestCase {
 
-    private let key = AppSettings.Keys.acknowledgedSafetyNoticeVersion
-    private var previous: Any?
+    private let suiteName = "PerfectRouterTests.SafetyNotice"
+    private var defaults: UserDefaults!
 
     override func setUp() {
         super.setUp()
-        previous = UserDefaults.standard.object(forKey: key)
-        UserDefaults.standard.removeObject(forKey: key)
+        defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
     }
 
     override func tearDown() {
-        if let previous {
-            UserDefaults.standard.set(previous, forKey: key)
-        } else {
-            UserDefaults.standard.removeObject(forKey: key)
-        }
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults = nil
         super.tearDown()
     }
 
     func testFreshInstallNeedsTheNotice() {
-        XCTAssertTrue(AppSettings.needsSafetyNotice)
+        XCTAssertTrue(AppSettings.needsSafetyNotice(defaults: defaults))
     }
 
     func testAcknowledgingHidesItOnLaterLaunches() {
-        AppSettings.acknowledgeSafetyNotice()
-        XCTAssertFalse(AppSettings.needsSafetyNotice)
+        AppSettings.acknowledgeSafetyNotice(defaults: defaults)
+        XCTAssertFalse(AppSettings.needsSafetyNotice(defaults: defaults))
     }
 
     /// A rider who finished first-run on build 15 has never acknowledged.
     func testEarlierFirstRunDoesNotCountAsAcknowledged() {
-        let firstRun = UserDefaults.standard.object(forKey: AppSettings.Keys.hasCompletedFirstRun)
-        defer { UserDefaults.standard.set(firstRun, forKey: AppSettings.Keys.hasCompletedFirstRun) }
-        AppSettings.completeFirstRun()
-        XCTAssertTrue(AppSettings.needsSafetyNotice)
+        AppSettings.completeFirstRun(defaults: defaults)
+        XCTAssertTrue(AppSettings.needsSafetyNotice(defaults: defaults))
     }
 
     /// New wording: an older acknowledgment no longer counts.
     func testOlderAcknowledgmentShowsItAgain() {
-        UserDefaults.standard.set(AppSettings.safetyNoticeVersion - 1, forKey: key)
-        XCTAssertTrue(AppSettings.needsSafetyNotice)
+        defaults.set(AppSettings.safetyNoticeVersion - 1, forKey: AppSettings.Keys.acknowledgedSafetyNoticeVersion)
+        XCTAssertTrue(AppSettings.needsSafetyNotice(defaults: defaults))
     }
 
     /// The three points the launch plan names.

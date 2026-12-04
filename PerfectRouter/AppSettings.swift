@@ -49,12 +49,14 @@ enum AppSettings {
     static let safetyNoticeVersion = 1
 
     /// Whether the safety notice still has to be shown on this launch.
-    static var needsSafetyNotice: Bool {
-        UserDefaults.standard.integer(forKey: Keys.acknowledgedSafetyNoticeVersion) < safetyNoticeVersion
+    /// Tests pass a suite-named `UserDefaults` so leftover app data cannot
+    /// decide the result; production call sites use `.standard`.
+    static func needsSafetyNotice(defaults: UserDefaults = .standard) -> Bool {
+        defaults.integer(forKey: Keys.acknowledgedSafetyNoticeVersion) < safetyNoticeVersion
     }
 
-    static func acknowledgeSafetyNotice() {
-        UserDefaults.standard.set(safetyNoticeVersion, forKey: Keys.acknowledgedSafetyNoticeVersion)
+    static func acknowledgeSafetyNotice(defaults: UserDefaults = .standard) {
+        defaults.set(safetyNoticeVersion, forKey: Keys.acknowledgedSafetyNoticeVersion)
     }
 
     static let defaultFuelRangeMilesDefault = 100.0
@@ -104,11 +106,11 @@ enum AppSettings {
     /// is provided (Start planning), writes `settings.defaultFuelRangeMiles`
     /// so Settings and the planner share the same tank. `nil` (Set up later)
     /// leaves the stored default as-is.
-    static func completeFirstRun(savingTankMiles miles: Double? = nil) {
+    static func completeFirstRun(savingTankMiles miles: Double? = nil, defaults: UserDefaults = .standard) {
         if let miles {
-            UserDefaults.standard.set(miles, forKey: Keys.defaultFuelRangeMiles)
+            defaults.set(miles, forKey: Keys.defaultFuelRangeMiles)
         }
-        UserDefaults.standard.set(true, forKey: Keys.hasCompletedFirstRun)
+        defaults.set(true, forKey: Keys.hasCompletedFirstRun)
     }
 }
 
