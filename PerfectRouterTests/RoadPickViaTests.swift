@@ -142,6 +142,82 @@ final class RoadPickViaTests: XCTestCase {
         ))
     }
 
+    /// A straight line sampled into `segments` equal pieces.
+    private func sampledLine(
+        from a: CLLocationCoordinate2D,
+        to b: CLLocationCoordinate2D,
+        segments: Int
+    ) -> [CLLocationCoordinate2D] {
+        (0...segments).map { step in
+            let t = Double(step) / Double(segments)
+            return CLLocationCoordinate2D(
+                latitude: a.latitude + (b.latitude - a.latitude) * t,
+                longitude: a.longitude + (b.longitude - a.longitude) * t
+            )
+        }
+    }
+
+    /// AC 6: a via just behind the start makes the ride run back past the
+    /// start to reach it and then forward again. Sparse (the stub line's 24
+    /// segments over ~280 mi) and dense (3,000 points) lines must both reject.
+    func testAViaJustBehindTheStartIsRejectedOnASparseLine() {
+        let miles = AppSettings.metersPerMile
+        let end = north(of: origin, 280 * miles)
+        let via = north(of: origin, -2 * miles)
+        for segments in [1, 24, 3_000] {
+            let previous = sampledLine(from: origin, to: end, segments: segments)
+            let updated = sampledLine(from: origin, to: via, segments: max(1, segments / 100))
+                + sampledLine(from: via, to: end, segments: segments).dropFirst()
+            XCTAssertTrue(
+                RoadPick.rejects(
+                    previous: previous,
+                    updated: Array(updated),
+                    via: via,
+                    viaOffRouteMeters: 2 * miles
+                ),
+                "segments=\(segments)"
+            )
+        }
+    }
+
+    /// The same behind-the-start press when each leg through the via is
+    /// sampled on its own (25 points per leg, as the stub builds it).
+    func testABehindStartViaWithPerLegSamplingIsRejected() {
+        let miles = AppSettings.metersPerMile
+        let end = north(of: origin, 280 * miles)
+        let via = north(of: origin, -1 * miles)
+        let previous = sampledLine(from: origin, to: end, segments: 24)
+        let updated = sampledLine(from: origin, to: via, segments: 24)
+            + sampledLine(from: via, to: end, segments: 24).dropFirst()
+        XCTAssertTrue(RoadPick.rejects(
+            previous: previous,
+            updated: Array(updated),
+            via: via,
+            viaOffRouteMeters: 1 * miles
+        ))
+    }
+
+    /// Densifying must not turn a legitimate side road into a rejection:
+    /// a parallel road 200 m off that rejoins at the end stays accepted on
+    /// a sparse and a dense line.
+    func testAParallelRoadStaysAcceptedWhateverThePointCount() {
+        for segments in [1, 24, 3_000] {
+            let previous = sampledLine(from: east(0), to: east(200_000), segments: segments)
+            let updated = [east(0), north(of: east(0), 200)]
+                + sampledLine(from: north(of: east(0), 200), to: north(of: east(200_000), 200), segments: segments).dropFirst()
+                + [east(200_000)]
+            XCTAssertFalse(
+                RoadPick.rejects(
+                    previous: previous,
+                    updated: Array(updated),
+                    via: north(of: east(100_000), 200),
+                    viaOffRouteMeters: 200
+                ),
+                "segments=\(segments)"
+            )
+        }
+    }
+
     // MARK: - Delta
 
     func testDeltaUsesMilesAndMinutes() {
