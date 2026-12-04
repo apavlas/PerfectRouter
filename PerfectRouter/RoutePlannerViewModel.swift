@@ -330,8 +330,10 @@ struct RoadPickToast: Equatable {
     var viaID: UUID?
 }
 
-/// Route and fuel list from before a road-pick via was committed.
-/// Undo assigns these back; it does not ask MapKit again.
+/// Route, fuel list, lodging, highlights, suggestions, and the twisty
+/// note from before a road-pick via was committed. A replan clears lodging
+/// and suggestions before the via is accepted. Undo and a rejected via
+/// assign this back; they do not ask MapKit again.
 struct RoadPickSnapshot {
     var waypoints: [Waypoint]
     var legs: [MKRoute]
@@ -350,6 +352,14 @@ struct RoadPickSnapshot {
     var distanceMeters: CLLocationDistance
     var travelSeconds: TimeInterval
     var line: [CLLocationCoordinate2D]
+    var hotelEvenings: [HotelEveningPlan]
+    var plannedLodgingEvenings: [HotelAlongRoute.Evening]
+    var hotelClockStops: [RideClock.Stop]
+    var hotelClockZones: RideClock.Zones
+    var hotelLoadFailed: Bool
+    var rideHighlights: [SuggestedStop]
+    var suggestedStops: [SuggestedStop]
+    var twistyLimitationNote: String?
 }
 
 struct FuelListPresentation {
@@ -417,7 +427,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     /// (Apple/Google Maps). A ride of start + 5 mids + end is 5 stops.
     /// A road-pick via is not a stop.
     var intermediateStopCount: Int {
-        guard FeatureFlags.roadPickVia else { return max(0, waypoints.count - 2) }
+        guard roadPickEnabled else { return max(0, waypoints.count - 2) }
         return waypoints.dropFirst().dropLast().filter { !$0.isRoadPickVia }.count
     }
 
@@ -1170,14 +1180,18 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
 
     /// `stopSearch` replaces the gas and food lookups in unit tests. UI test
     /// launches still get `UITestStubServices`. `directions` replaces the
-    /// directions provider in unit tests (a leg that fails to route, or a
-    /// known road-shaped line).
+    /// directions provider in unit tests (a leg that fails to route, a
+    /// known road-shaped line, or a road-pick snap probe).
     init(
         stopSearch: (any StopSearching)?,
         directions: (any DirectionsProviding)? = nil
     ) {
         let stubs = UITestStubLaunch.isEnabled ? UITestStubServices() : nil
-        if let stubs {
+        if let directions {
+            directionsProvider = directions
+            stopSearchOverride = stopSearch
+            placeSearchOverride = nil
+        } else if let stubs {
             directionsProvider = stubs
             stopSearchOverride = stubs
             placeSearchOverride = stubs
@@ -1536,8 +1550,20 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
                 for: index,
                 overnightIndices: overnightWaypointIndices
             ),
-            dayStartMeters: dayStart
+            dayStartMeters: dayStart,
+            previousIndex: previousListedStopIndex(before: index)
         )
+    }
+
+    /// Last route-list stop before `index`. A road-pick via stays in
+    /// `waypoints` and splits the drive legs, but the list hides its row.
+    /// "Since last" is measured from this stop, not from the via.
+    private func previousListedStopIndex(before index: Int) -> Int {
+        var prior = index - 1
+        while prior > 0, roadPickEnabled, waypoints[prior].isRoadPickVia {
+            prior -= 1
+        }
+        return max(prior, 0)
     }
 
     /// "Day 1" / "Day 2" on the route list. Planned evenings set the
@@ -1690,7 +1716,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             distances: waypoints.indices.map { waypointDistance(at: $0) },
             days: rideDays
         )
-        guard FeatureFlags.roadPickVia else { return entries }
+        guard roadPickEnabled else { return entries }
         return entries.filter { entry in
             guard let index = entry.waypointIndex, waypoints.indices.contains(index) else { return true }
             return !waypoints[index].isRoadPickVia
@@ -2133,7 +2159,17 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     private var roadPickToastTask: Task<Void, Never>?
     private var roadPickUndoSnapshot: RoadPickSnapshot?
     private var roadPickCommit: RoadPickCommit?
-    private var roadPickSearch = 0
+    /// Bumped when a snap probe starts and when Remove or Undo drops one.
+    /// A probe still in flight keeps the token it started with and inserts
+    /// nothing once this has moved on.
+    private(set) var roadPickSearch = 0
+    /// The long-press snap. Remove and a newer press cancel it so a late
+    /// probe cannot insert a via after the route has already moved on.
+    private var roadPickGestureTask: Task<Void, Never>?
+    /// When set, replaces `FeatureFlags.roadPickVia` for this plan. Tests
+    /// turn the gesture on while the compile-time flag stays off.
+    var roadPickEnabledOverride: Bool?
+    private var roadPickEnabled: Bool { roadPickEnabledOverride ?? FeatureFlags.roadPickVia }
 
     static let roadPickMissCopy = "Long-press on a road"
     static let roadPickDetourCopy = "Can't route through there cleanly"
@@ -7510,7 +7546,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     /// Stops the rider put on the ride. The road-pick via is not one of them,
     /// so a saved or shared ride does not bring it back as a stop.
     var riderWaypoints: [Waypoint] {
-        guard FeatureFlags.roadPickVia else { return waypoints }
+        guard roadPickEnabled else { return waypoints }
         return waypoints.filter { !$0.isRoadPickVia }
     }
 
@@ -7898,21 +7934,36 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     /// Long-press on the map once a route exists. Snaps to the road under
     /// the finger, inserts one via, and replans through the usual directions
     /// path. A second press replaces that via. Flag off: does nothing.
-    func pickRoad(at press: CLLocationCoordinate2D) async {
-        guard FeatureFlags.roadPickVia else { return }
+    /// The snap runs on `roadPickGestureTask` so Remove can cancel it.
+    func pickRoad(at press: CLLocationCoordinate2D) {
+        guard roadPickEnabled else { return }
         guard press.isValidLocation, !legs.isEmpty else { return }
+        roadPickGestureTask?.cancel()
         roadPickSearch &+= 1
         let token = roadPickSearch
+        roadPickGestureTask = Task { await self.performRoadPick(at: press, token: token) }
+    }
+
+    /// Waits for the snap started by `pickRoad`. Unit tests use this so a
+    /// late probe cannot still be running when the assertion reads the route.
+    func waitForRoadPickGesture() async {
+        await roadPickGestureTask?.value
+    }
+
+    private func performRoadPick(at press: CLLocationCoordinate2D, token: Int) async {
+        guard token == roadPickSearch, !Task.isCancelled else { return }
         guard let road = await roadPolyline(near: press) else {
-            guard token == roadPickSearch else { return }
+            guard token == roadPickSearch, !Task.isCancelled else { return }
             showRoadPickMiss()
             return
         }
-        guard token == roadPickSearch, !legs.isEmpty else { return }
+        guard token == roadPickSearch, !Task.isCancelled, !legs.isEmpty else { return }
         guard let snap = RoadPick.snapped(press, onto: road) else {
+            guard token == roadPickSearch, !Task.isCancelled else { return }
             showRoadPickMiss()
             return
         }
+        guard token == roadPickSearch, !Task.isCancelled else { return }
         if waypoints.contains(where: {
             !$0.isRoadPickVia && RoadPick.meters($0.coordinate, snap) < RoadPick.duplicateMeters
         }) {
@@ -7933,6 +7984,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         let index = RoadPick.insertionIndex(viaDistanceAlong: along, middleDistances: middle)
         let via = Waypoint(name: "Via", coordinate: snap, isRoadPickVia: true)
         let snapshot = captureRoadPickSnapshot()
+        guard token == roadPickSearch, !Task.isCancelled else { return }
         roadPickCommit = RoadPickCommit(
             generation: calculatingGeneration + 1,
             viaID: via.id,
@@ -7969,10 +8021,13 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     }
 
     /// Drops the via and replans. This is not Undo: the route is calculated
-    /// again instead of putting the previous fuel list back.
+    /// again instead of putting the previous fuel list back. A snap that is
+    /// still waiting is cancelled and its token is retired, so the probe
+    /// cannot insert the via again when it returns.
     func removeRoadPickVia(_ id: UUID) {
-        guard FeatureFlags.roadPickVia else { return }
+        guard roadPickEnabled else { return }
         guard let index = waypoints.firstIndex(where: { $0.id == id && $0.isRoadPickVia }) else { return }
+        invalidateRoadPickGesture()
         if roadPickCommit?.viaID == id { roadPickCommit = nil }
         if roadPickToast?.viaID == id {
             roadPickToast = nil
@@ -7983,12 +8038,22 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         scheduleRecalculation()
     }
 
-    /// Puts back the route and fuel stops from before the via.
+    /// Puts back the route, lodging, highlights, suggestions, and twisty
+    /// note from before the via. A snap still in flight is cancelled.
     func undoRoadPick() {
         guard let snapshot = roadPickUndoSnapshot else { return }
+        invalidateRoadPickGesture()
         roadPickToast = nil
         roadPickToastTask?.cancel()
         restoreRoadPickSnapshot(snapshot)
+    }
+
+    /// Retires the in-flight snap. The probe keeps the token it started
+    /// with, so advancing `roadPickSearch` makes that return a no-op even
+    /// if cancellation does not stop the directions request itself.
+    private func invalidateRoadPickGesture() {
+        roadPickSearch &+= 1
+        roadPickGestureTask?.cancel()
     }
 
     func captureRoadPickSnapshot() -> RoadPickSnapshot {
@@ -8009,13 +8074,24 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             presentation: fuelListPresentation,
             distanceMeters: totalDistanceMeters,
             travelSeconds: totalExpectedTravelTime,
-            line: roadPickLine
+            line: roadPickLine,
+            hotelEvenings: hotelEvenings,
+            plannedLodgingEvenings: plannedLodgingEvenings,
+            hotelClockStops: hotelClockStops,
+            hotelClockZones: hotelClockZones,
+            hotelLoadFailed: hotelLoadFailed,
+            rideHighlights: rideHighlights,
+            suggestedStops: suggestedStops,
+            twistyLimitationNote: twistyLimitationNote
         )
     }
 
     func restoreRoadPickSnapshot(_ snapshot: RoadPickSnapshot) {
         calculatingGeneration += 1
         gasGeneration += 1
+        hotelGeneration += 1
+        highlightGeneration += 1
+        suggestionGeneration += 1
         routeTask?.cancel()
         gasTask?.cancel()
         suggestionTask?.cancel()
@@ -8041,6 +8117,16 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         gasCoverageTrusted = snapshot.gasCoverageTrusted
         pairedFuelStopIDs = snapshot.pairedFuelStopIDs
         acrossDividedHighwayGasIDs = snapshot.acrossDividedHighwayGasIDs
+        hotelEvenings = snapshot.hotelEvenings
+        plannedLodgingEvenings = snapshot.plannedLodgingEvenings
+        hotelClockStops = snapshot.hotelClockStops
+        hotelClockZones = snapshot.hotelClockZones
+        hotelLoadFailed = snapshot.hotelLoadFailed
+        isSearchingHotels = false
+        rideHighlights = snapshot.rideHighlights
+        suggestedStops = snapshot.suggestedStops
+        twistyLimitationNote = snapshot.twistyLimitationNote
+        isLoadingSuggestions = false
         suppressDistanceRebuild = false
         rebuildDistanceCache()
         fuelListPresentation = snapshot.presentation
@@ -8059,6 +8145,9 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
 
     /// A short directions request. MapKit snaps the press onto a road; the
     /// nearest point of that line is the via, when it falls inside 50 m.
+    /// The first direction that returns a line can be a farther road. That
+    /// line is not a snap, and the other directions still run. A press
+    /// within 50 m of a road in a later direction is kept.
     private func roadPolyline(near press: CLLocationCoordinate2D) async -> [CLLocationCoordinate2D]? {
         let probes: [(Double, Double)] = [
             (RoadPick.snapProbeMeters, 0),
@@ -8077,11 +8166,13 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
                     avoidsTolls: false,
                     alternates: false
                 )
+                if Task.isCancelled { return nil }
                 if let route = routes.first {
                     let line = RouteGeometry.coordinates(of: route.polyline)
-                    if line.count >= 2 { return line }
+                    if RoadPick.snapped(press, onto: line) != nil { return line }
                 }
             } catch {
+                if Task.isCancelled { return nil }
                 continue
             }
         }
@@ -8089,9 +8180,10 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     }
 
     /// The new line turns around to reach the via, or a leg through the via
-    /// did not come back as a road line. Keep the previous route and the
-    /// previous fuel stops, and say so. Runs before `legs` is published and
-    /// before the gas search, so fuel only ever replans on accepted road legs.
+    /// did not come back as a road line. Keep the previous route, fuel stops,
+    /// lodging, highlights, suggestions, and twisty note, and say so. Runs
+    /// before `legs` is published and before the gas search, so fuel only
+    /// ever replans on accepted road legs.
     private func rejectCommittedRoadPick(newLegs: [MKRoute], calcGen: Int) -> Bool {
         guard let commit = roadPickCommit, commit.generation == calcGen,
               let via = waypoints.first(where: { $0.id == commit.viaID }) else { return false }

@@ -164,15 +164,23 @@ enum FuelStopRidingTime {
     /// Miles, riding time, and "since last" are measured from that row. The
     /// first stop of the new day drops the since-last clause, same as the
     /// first stop of the ride. The default, 0, is a one-day ride.
+    ///
+    /// `previousIndex` is the last stop "since last" is measured from. It
+    /// defaults to the waypoint before `index`. A road-pick via stays in the
+    /// waypoint list and splits the legs, but its row is hidden, so the
+    /// next stop passes the last visible stop here. Otherwise "since last"
+    /// is only the leg after that via.
     static func waypointCaption(
         index: Int,
         legs: [Leg],
         dayStartIndex: Int = 0,
         dayStartMeters: CLLocationDistance? = nil,
+        previousIndex: Int? = nil,
         usesMetric: Bool = AppSettings.usesMetricUnits
     ) -> String? {
         guard index > 0, index <= legs.count else { return nil }
         let origin = min(max(dayStartIndex, 0), index)
+        let prior = min(max(previousIndex ?? (index - 1), 0), index - 1)
         let endDistance = distanceThroughWaypoint(index, legs: legs)
         let originDistance = dayStartMeters.map { min(max(0, $0), endDistance) }
             ?? distanceThroughWaypoint(origin, legs: legs)
@@ -187,17 +195,21 @@ enum FuelStopRidingTime {
         // The first stop of this morning. "Since last" would only repeat
         // the time since the overnight stop. A planned evening that is not
         // a waypoint is that morning when the previous stop is still behind it.
+        // With no day-start distance, `prior <= origin` matches the old
+        // `index == origin + 1` when `prior` is the previous waypoint, and
+        // also treats a stop whose previous visible stop is the day start
+        // as the first of the day when a hidden via sits between them.
         let firstOfDay: Bool
         if dayStartMeters != nil {
-            let previous = distanceThroughWaypoint(index - 1, legs: legs)
+            let previous = distanceThroughWaypoint(prior, legs: legs)
             firstOfDay = previous <= originDistance + sameStopToleranceMeters
         } else {
-            firstOfDay = index == origin + 1
+            firstOfDay = prior <= origin
         }
         if firstOfDay {
             return "\(miles) · \(riding) riding"
         }
-        let previousDistance = distanceThroughWaypoint(index - 1, legs: legs)
+        let previousDistance = distanceThroughWaypoint(prior, legs: legs)
         let since = max(
             0,
             cumulative
