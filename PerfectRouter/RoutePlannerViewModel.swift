@@ -321,6 +321,37 @@ struct FoodStopUndo: Equatable {
     var isHighlight = false
 }
 
+/// The line under the map after a road-pick via: the distance and time
+/// delta, or why the press was not kept.
+struct RoadPickToast: Equatable {
+    var id = UUID()
+    var message: String
+    var offersUndo: Bool
+    var viaID: UUID?
+}
+
+/// Route and fuel list from before a road-pick via was committed.
+/// Undo assigns these back; it does not ask MapKit again.
+struct RoadPickSnapshot {
+    var waypoints: [Waypoint]
+    var legs: [MKRoute]
+    var corridor: [[CLLocationCoordinate2D]]
+    var fuelStops: [SuggestedStop]
+    var fuelPlanEntries: [FuelPlanEntry]
+    var gasStations: [SuggestedStop]
+    var travelSideGasStations: [SuggestedStop]
+    var fuelFoodStops: [FuelFoodStop]
+    var hasFuelGap: Bool
+    var gasLoadState: GasLoadState
+    var gasCoverageTrusted: Bool
+    var pairedFuelStopIDs: Set<UUID>
+    var acrossDividedHighwayGasIDs: Set<UUID>
+    var presentation: FuelListPresentation
+    var distanceMeters: CLLocationDistance
+    var travelSeconds: TimeInterval
+    var line: [CLLocationCoordinate2D]
+}
+
 struct FuelListPresentation {
     var visibleEntries: [FuelPlanEntry] = []
     var labels: FuelRowLabelSet = FuelRowLabelSet()
@@ -384,8 +415,10 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
 
     /// Intermediate stops only. Start and destination are not stops
     /// (Apple/Google Maps). A ride of start + 5 mids + end is 5 stops.
+    /// A road-pick via is not a stop.
     var intermediateStopCount: Int {
-        max(0, waypoints.count - 2)
+        guard FeatureFlags.roadPickVia else { return max(0, waypoints.count - 2) }
+        return waypoints.dropFirst().dropLast().filter { !$0.isRoadPickVia }.count
     }
 
     /// Route-list title. Uses "stops" for the intermediate count only.
@@ -991,7 +1024,8 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     func rideClockStops(includingFuelStops: Bool) -> [RideClock.Stop] {
         var stops: [RideClock.Stop] = []
         if waypoints.count > 2, cachedDriveLegs.count + 1 == waypoints.count {
-            for index in 1..<(waypoints.count - 1) where !waypoints[index].isOvernight {
+            for index in 1..<(waypoints.count - 1)
+                where !waypoints[index].isOvernight && !waypoints[index].isRoadPickVia {
                 let waypoint = waypoints[index]
                 let kind: RideClock.StopKind
                 if waypoint.isGasFill {
@@ -1646,11 +1680,16 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     }
 
     var routeListEntries: [RouteListEntry] {
-        Self.routeListEntries(
+        let entries = Self.routeListEntries(
             waypointIDs: waypoints.map(\.id),
             distances: waypoints.indices.map { waypointDistance(at: $0) },
             days: rideDays
         )
+        guard FeatureFlags.roadPickVia else { return entries }
+        return entries.filter { entry in
+            guard let index = entry.waypointIndex, waypoints.indices.contains(index) else { return true }
+            return !waypoints[index].isRoadPickVia
+        }
     }
 
     /// Route-list rows for `waypointIDs` in list order. Every id is unique.
@@ -2083,6 +2122,18 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     private(set) var foodStopUndo: FoodStopUndo?
 
     private var foodStopUndoClearTask: Task<Void, Never>?
+
+    /// Brief "+12 mi · +18 min" line, or the miss / detour sentence.
+    private(set) var roadPickToast: RoadPickToast?
+    private var roadPickToastTask: Task<Void, Never>?
+    private var roadPickUndoSnapshot: RoadPickSnapshot?
+    private var roadPickCommit: RoadPickCommit?
+    private var roadPickSearch = 0
+
+    static let roadPickMissCopy = "Long-press on a road"
+    static let roadPickDetourCopy = "Can't route through there cleanly"
+    static let roadPickUndoSeconds: Double = 8
+    static let roadPickNoticeSeconds: Double = 4
 
     /// A handful of recommended places of interest along the ride — low-detour
     /// sights spread across the route that make good stops. Recomputed after
@@ -3684,6 +3735,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
                 return
             } catch {
                 guard calcGen == calculatingGeneration, !Task.isCancelled else { return }
+                if abortRoadPick() { return }
                 errorMessage = "Routing failed: \(error.localizedDescription)"
                 // Hotel Apply already inserted the overnight stop. Dropping
                 // the pumps here is the false "Past your range" on that stop.
@@ -3701,8 +3753,10 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             latestGeneration: calculatingGeneration,
             cancelled: Task.isCancelled
         ) else { return }
+        if rejectCommittedRoadPick(newLegs: newLegs, calcGen: calcGen) { return }
         legs = newLegs
         noteCompletedReplan()
+        noteRoadPickAccepted(calcGen: calcGen)
         plannedCorridor = newLegs.map { RouteGeometry.coordinates(of: $0.polyline) }
         if preservedFuelPool != nil {
             reprojectPreservedGasStations()
@@ -3972,6 +4026,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     }
 
     private func failRoute(between origin: Waypoint, and destination: Waypoint) {
+        if abortRoadPick() { return }
         errorMessage = "No route found between \(origin.name) and \(destination.name)."
         if preservedFuelPool != nil {
             return
@@ -7444,7 +7499,14 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     /// A serializable snapshot of the current ride — waypoints plus the
     /// suggested stops currently on screen — for sharing with other riders.
     var sharedRoute: SharedRoute {
-        SharedRoute(waypoints: waypoints, suggestedStops: suggestedStops)
+        SharedRoute(waypoints: riderWaypoints, suggestedStops: suggestedStops)
+    }
+
+    /// Stops the rider put on the ride. The road-pick via is not one of them,
+    /// so a saved or shared ride does not bring it back as a stop.
+    var riderWaypoints: [Waypoint] {
+        guard FeatureFlags.roadPickVia else { return waypoints }
+        return waypoints.filter { !$0.isRoadPickVia }
     }
 
     /// Loads a ride received from another rider via a `perfectrouter://` link,
@@ -7471,7 +7533,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         guard canShareRoute else { return nil }
         let track = legs.flatMap { RouteGeometry.coordinates(of: $0.polyline) }
         let data = GPXCodec.encode(
-            waypoints: waypoints,
+            waypoints: riderWaypoints,
             trackCoordinates: track,
             name: defaultRouteName,
             date: date
@@ -7817,6 +7879,256 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     /// Waits for pending waypoint zone lookups. Unit tests only.
     func waitForTimeZoneLookups() async {
         while let task = waypointZoneLookupTask { await task.value }
+    }
+
+    // MARK: - Road-pick via
+
+    private struct RoadPickCommit {
+        var generation: Int
+        var viaID: UUID
+        var offRouteMeters: CLLocationDistance
+        var snapshot: RoadPickSnapshot
+    }
+
+    /// Long-press on the map once a route exists. Snaps to the road under
+    /// the finger, inserts one via, and replans through the usual directions
+    /// path. A second press replaces that via. Flag off: does nothing.
+    func pickRoad(at press: CLLocationCoordinate2D) async {
+        guard FeatureFlags.roadPickVia else { return }
+        guard press.isValidLocation, !legs.isEmpty else { return }
+        roadPickSearch &+= 1
+        let token = roadPickSearch
+        guard let road = await roadPolyline(near: press) else {
+            guard token == roadPickSearch else { return }
+            showRoadPickMiss()
+            return
+        }
+        guard token == roadPickSearch, !legs.isEmpty else { return }
+        guard let snap = RoadPick.snapped(press, onto: road) else {
+            showRoadPickMiss()
+            return
+        }
+        if waypoints.contains(where: {
+            !$0.isRoadPickVia && RoadPick.meters($0.coordinate, snap) < RoadPick.duplicateMeters
+        }) {
+            return
+        }
+        if let existing = waypoints.first(where: \.isRoadPickVia),
+           RoadPick.meters(existing.coordinate, snap) < RoadPick.duplicateMeters {
+            return
+        }
+        let riders = waypoints.filter { !$0.isRoadPickVia }
+        let line = roadPickLine
+        let polylines = [line]
+        let along = RouteGeometry.distanceAlongRoute(of: snap, alongPolylines: polylines)
+        let off = RouteGeometry.distanceFromRoute(of: snap, alongPolylines: polylines)
+        let middle = riders.dropFirst().dropLast().map {
+            RouteGeometry.distanceAlongRoute(of: $0.coordinate, alongPolylines: polylines)
+        }
+        let index = RoadPick.insertionIndex(viaDistanceAlong: along, middleDistances: middle)
+        let via = Waypoint(name: "Via", coordinate: snap, isRoadPickVia: true)
+        let snapshot = captureRoadPickSnapshot()
+        roadPickCommit = RoadPickCommit(
+            generation: calculatingGeneration + 1,
+            viaID: via.id,
+            offRouteMeters: off,
+            snapshot: snapshot
+        )
+        waypoints = RoadPick.placing(via, in: riders, at: index)
+        scheduleRecalculation()
+    }
+
+    /// Drops the via and replans. This is not Undo: the route is calculated
+    /// again instead of putting the previous fuel list back.
+    func removeRoadPickVia(_ id: UUID) {
+        guard FeatureFlags.roadPickVia else { return }
+        guard let index = waypoints.firstIndex(where: { $0.id == id && $0.isRoadPickVia }) else { return }
+        if roadPickCommit?.viaID == id { roadPickCommit = nil }
+        if roadPickToast?.viaID == id {
+            roadPickToast = nil
+            roadPickUndoSnapshot = nil
+            roadPickToastTask?.cancel()
+        }
+        waypoints.remove(at: index)
+        scheduleRecalculation()
+    }
+
+    /// Puts back the route and fuel stops from before the via.
+    func undoRoadPick() {
+        guard let snapshot = roadPickUndoSnapshot else { return }
+        roadPickToast = nil
+        roadPickToastTask?.cancel()
+        restoreRoadPickSnapshot(snapshot)
+    }
+
+    func captureRoadPickSnapshot() -> RoadPickSnapshot {
+        RoadPickSnapshot(
+            waypoints: waypoints,
+            legs: legs,
+            corridor: plannedCorridor,
+            fuelStops: fuelStops,
+            fuelPlanEntries: fuelPlanEntries,
+            gasStations: gasStations,
+            travelSideGasStations: travelSideGasStations,
+            fuelFoodStops: fuelFoodStops,
+            hasFuelGap: hasFuelGap,
+            gasLoadState: gasLoadState,
+            gasCoverageTrusted: gasCoverageTrusted,
+            pairedFuelStopIDs: pairedFuelStopIDs,
+            acrossDividedHighwayGasIDs: acrossDividedHighwayGasIDs,
+            presentation: fuelListPresentation,
+            distanceMeters: totalDistanceMeters,
+            travelSeconds: totalExpectedTravelTime,
+            line: roadPickLine
+        )
+    }
+
+    func restoreRoadPickSnapshot(_ snapshot: RoadPickSnapshot) {
+        calculatingGeneration += 1
+        gasGeneration += 1
+        routeTask?.cancel()
+        gasTask?.cancel()
+        suggestionTask?.cancel()
+        hotelTask?.cancel()
+        replanProgressTask?.cancel()
+        showsReplanProgress = false
+        replanStepDetail = nil
+        roadPickCommit = nil
+        roadPickUndoSnapshot = nil
+        roadPickToastTask?.cancel()
+        roadPickToast = nil
+        suppressDistanceRebuild = true
+        waypoints = snapshot.waypoints
+        legs = snapshot.legs
+        plannedCorridor = snapshot.corridor
+        fuelStops = snapshot.fuelStops
+        fuelPlanEntries = snapshot.fuelPlanEntries
+        gasStations = snapshot.gasStations
+        travelSideGasStations = snapshot.travelSideGasStations
+        fuelFoodStops = snapshot.fuelFoodStops
+        hasFuelGap = snapshot.hasFuelGap
+        gasLoadState = snapshot.gasLoadState
+        gasCoverageTrusted = snapshot.gasCoverageTrusted
+        pairedFuelStopIDs = snapshot.pairedFuelStopIDs
+        acrossDividedHighwayGasIDs = snapshot.acrossDividedHighwayGasIDs
+        suppressDistanceRebuild = false
+        rebuildDistanceCache()
+        fuelListPresentation = snapshot.presentation
+        refreshPublishedRideDays()
+        isCalculating = false
+        isSearchingGas = false
+        calculationStatus = nil
+        errorMessage = nil
+    }
+
+    private var roadPickLine: [CLLocationCoordinate2D] {
+        let corridor = plannedCorridor.flatMap { $0 }
+        if corridor.count >= 2 { return corridor }
+        return legs.flatMap { RouteGeometry.coordinates(of: $0.polyline) }
+    }
+
+    /// A short directions request. MapKit snaps the press onto a road; the
+    /// nearest point of that line is the via, when it falls inside 50 m.
+    private func roadPolyline(near press: CLLocationCoordinate2D) async -> [CLLocationCoordinate2D]? {
+        let probes: [(Double, Double)] = [
+            (RoadPick.snapProbeMeters, 0),
+            (0, RoadPick.snapProbeMeters),
+            (-RoadPick.snapProbeMeters, 0),
+            (0, -RoadPick.snapProbeMeters),
+        ]
+        for probe in probes {
+            if Task.isCancelled { return nil }
+            let destination = RoadPick.offset(press, northMeters: probe.0, eastMeters: probe.1)
+            do {
+                let routes = try await calculateRoutes(
+                    from: press,
+                    to: destination,
+                    avoidsHighways: false,
+                    avoidsTolls: false,
+                    alternates: false
+                )
+                if let route = routes.first {
+                    let line = RouteGeometry.coordinates(of: route.polyline)
+                    if line.count >= 2 { return line }
+                }
+            } catch {
+                continue
+            }
+        }
+        return nil
+    }
+
+    /// The new line turns around to reach the via. Keep the previous route
+    /// and the previous fuel stops, and say so.
+    private func rejectCommittedRoadPick(newLegs: [MKRoute], calcGen: Int) -> Bool {
+        guard let commit = roadPickCommit, commit.generation == calcGen,
+              let via = waypoints.first(where: { $0.id == commit.viaID }) else { return false }
+        let updated = newLegs.flatMap { RouteGeometry.coordinates(of: $0.polyline) }
+        guard RoadPick.rejects(
+            previous: commit.snapshot.line,
+            updated: updated,
+            via: via.coordinate,
+            viaOffRouteMeters: commit.offRouteMeters
+        ) else { return false }
+        restoreRoadPickSnapshot(commit.snapshot)
+        showRoadPickNotice(Self.roadPickDetourCopy)
+        return true
+    }
+
+    private func noteRoadPickAccepted(calcGen: Int) {
+        guard let commit = roadPickCommit, commit.generation == calcGen else { return }
+        let message = RoadPickDelta.format(
+            distanceMeters: totalDistanceMeters - commit.snapshot.distanceMeters,
+            seconds: totalExpectedTravelTime - commit.snapshot.travelSeconds,
+            usesMetric: AppSettings.usesMetricUnits
+        )
+        roadPickUndoSnapshot = commit.snapshot
+        let viaID = commit.viaID
+        roadPickCommit = nil
+        showRoadPickUndo(message, viaID: viaID)
+    }
+
+    /// Routing to the via failed, or the line doubled back. Same rider copy.
+    private func abortRoadPick() -> Bool {
+        guard let commit = roadPickCommit, commit.generation == calculatingGeneration else { return false }
+        restoreRoadPickSnapshot(commit.snapshot)
+        showRoadPickNotice(Self.roadPickDetourCopy)
+        return true
+    }
+
+    /// A miss leaves an Undo toast alone. Covering it would hide the only
+    /// control that puts the previous fuel stops back.
+    private func showRoadPickMiss() {
+        guard roadPickToast?.offersUndo != true else { return }
+        showRoadPickNotice(Self.roadPickMissCopy)
+    }
+
+    private func showRoadPickNotice(_ message: String) {
+        presentRoadPickToast(
+            RoadPickToast(message: message, offersUndo: false, viaID: nil),
+            seconds: Self.roadPickNoticeSeconds
+        )
+    }
+
+    private func showRoadPickUndo(_ message: String, viaID: UUID) {
+        presentRoadPickToast(
+            RoadPickToast(message: message, offersUndo: true, viaID: viaID),
+            seconds: Self.roadPickUndoSeconds
+        )
+    }
+
+    private func presentRoadPickToast(_ toast: RoadPickToast, seconds: Double) {
+        roadPickToastTask?.cancel()
+        roadPickToast = toast
+        let id = toast.id
+        roadPickToastTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            if roadPickToast?.id == id {
+                roadPickToast = nil
+                if toast.offersUndo { roadPickUndoSnapshot = nil }
+            }
+        }
     }
 
     // MARK: - Contacts

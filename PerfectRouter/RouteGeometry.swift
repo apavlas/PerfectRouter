@@ -97,12 +97,32 @@ enum RouteGeometry {
         of coordinate: CLLocationCoordinate2D,
         alongPolylines polylines: [[CLLocationCoordinate2D]]
     ) -> CLLocationDistance {
+        project(coordinate, alongPolylines: polylines)?.distanceFrom ?? 0
+    }
+
+    /// The route point nearest `coordinate`: where it sits, how far along
+    /// the route that is, and how far off the line the coordinate is.
+    struct RouteProjection {
+        var coordinate: CLLocationCoordinate2D
+        var distanceAlong: CLLocationDistance
+        var distanceFrom: CLLocationDistance
+    }
+
+    static func project(
+        _ coordinate: CLLocationCoordinate2D,
+        alongPolylines polylines: [[CLLocationCoordinate2D]]
+    ) -> RouteProjection? {
         guard let nearest = nearestProjection(of: coordinate, alongPolylines: polylines) else {
-            return 0
+            return nil
         }
-        return CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        let from = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
             .distance(from: CLLocation(latitude: nearest.point.latitude,
                                        longitude: nearest.point.longitude))
+        return RouteProjection(
+            coordinate: nearest.point,
+            distanceAlong: nearest.distanceAlong,
+            distanceFrom: from
+        )
     }
 
     /// Polyline length in meters, summing the same segment distances

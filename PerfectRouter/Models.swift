@@ -23,6 +23,10 @@ struct Waypoint: Identifiable, Equatable {
     /// An overnight hotel. Ends the riding day: the next morning's riding
     /// time starts here, and the tank is treated as full.
     var isOvernight: Bool = false
+    /// A road the rider long-pressed so the route is pulled through it.
+    /// A shaping point, not a stop: no pin, no fuel, no food, no highlight,
+    /// and no time stopped.
+    var isRoadPickVia: Bool = false
 
     static func == (lhs: Waypoint, rhs: Waypoint) -> Bool {
         lhs.id == rhs.id
