@@ -105,7 +105,7 @@ enum NavigationLauncher {
 
     /// True when a Google hand-off has to leave out some of the rider's stops.
     static func googleMapsDropsStops(_ waypoints: [Waypoint]) -> Bool {
-        waypoints.count - 2 > googleMapsMaxWaypoints
+        waypoints.dropFirst().dropLast().filter { !$0.isRoadPickVia }.count > googleMapsMaxWaypoints
     }
 
     // MARK: - Keeping the planned line
@@ -132,6 +132,24 @@ enum NavigationLauncher {
     /// styles the points come from the planned geometry, so they sit on the
     /// roads PerfectRouter chose.
     static func handoffWaypoints(
+        _ waypoints: [Waypoint],
+        line: [CLLocationCoordinate2D],
+        style: RouteStyle,
+        maxTotal: Int
+    ) -> [Waypoint] {
+        let picks = Array(waypoints.filter(\.isRoadPickVia).prefix(RoadPick.maxVias))
+        if picks.isEmpty {
+            return shapedHandoff(waypoints, line: line, style: style, maxTotal: maxTotal)
+        }
+        let riders = waypoints.filter { !$0.isRoadPickVia }
+        let shaped = shapedHandoff(riders, line: line, style: style, maxTotal: maxTotal)
+        return insertingRoadPicks(picks, riders: riders, shaped: shaped, line: line, maxTotal: maxTotal)
+    }
+
+    /// Rider stops only. Road-pick vias are merged in afterwards so they
+    /// spend spare hand-off slots before the evenly spaced shaping points,
+    /// and a ride with no via takes this path unchanged.
+    private static func shapedHandoff(
         _ waypoints: [Waypoint],
         line: [CLLocationCoordinate2D],
         style: RouteStyle,
@@ -204,6 +222,53 @@ enum NavigationLauncher {
             }
         }
         result.append(waypoints[waypoints.count - 1])
+        return result
+    }
+
+    /// Puts the road-pick via into the hand-off, ahead of generated shaping
+    /// points, without going past `maxTotal`. Rider stops stay.
+    private static func insertingRoadPicks(
+        _ picks: [Waypoint],
+        riders: [Waypoint],
+        shaped: [Waypoint],
+        line: [CLLocationCoordinate2D],
+        maxTotal: Int
+    ) -> [Waypoint] {
+        guard riders.count >= 2 else { return shaped }
+        guard maxTotal > riders.count else { return shaped }
+        let keptPicks = Array(picks.prefix(max(0, maxTotal - riders.count)))
+        guard !keptPicks.isEmpty else { return shaped }
+        var result = inserting(keptPicks, into: riders, line: line)
+        let riderIDs = Set(riders.map(\.id))
+        let autos = shaped.filter { !riderIDs.contains($0.id) && !$0.isRoadPickVia }
+        for auto in autos {
+            if result.count >= maxTotal { break }
+            result = inserting([auto], into: result, line: line)
+        }
+        return result
+    }
+
+    private static func inserting(
+        _ extras: [Waypoint],
+        into base: [Waypoint],
+        line: [CLLocationCoordinate2D]
+    ) -> [Waypoint] {
+        var result = base
+        for extra in extras {
+            let along = RouteGeometry.distanceAlongRoute(of: extra.coordinate, alongPolylines: [line])
+            var index = max(result.count - 1, 1)
+            for cursor in 1..<result.count {
+                let there = RouteGeometry.distanceAlongRoute(
+                    of: result[cursor].coordinate,
+                    alongPolylines: [line]
+                )
+                if there > along {
+                    index = cursor
+                    break
+                }
+            }
+            result.insert(extra, at: min(max(index, 1), result.count))
+        }
         return result
     }
 

@@ -107,4 +107,8 @@ enum AccessibilityID {
     static let highlightUndoButton = "highlightUndoButton"
     /// The star pin for a ride highlight on the map (H-2).
     static func highlightPin(_ name: String) -> String { "highlightPin.\(name)" }
+
+    static let roadPickToast = "roadPickToast"
+    static let roadPickUndo = "roadPickUndo"
+    static func roadPickVia(_ id: UUID) -> String { "roadPickVia.\(id.uuidString)" }
 }

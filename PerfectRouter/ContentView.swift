@@ -94,6 +94,8 @@ struct ContentView: View {
     @State private var checkIns = RideCheckInController.shared
     @State private var placeSearchText = ""
     @State private var placeSearchResults: [MKMapItem] = []
+    /// The road-pick via whose Remove confirmation is open.
+    @State private var roadPickRemovalID: UUID?
 
     var body: some View {
         GeometryReader { geo in
@@ -164,10 +166,60 @@ struct ContentView: View {
 
     /// MapReader exposes a proxy that converts a pressed screen point into a
     /// map coordinate, so a long press can drop a start point.
+    ///
+    /// Road-pick off: this is that gesture and nothing else. On: a route
+    /// already on the map makes the same long-press snap a via instead.
+    @ViewBuilder
     private func mapColumn(usesSidebar: Bool) -> some View {
         MapReader { proxy in
-            map(usesSidebar: usesSidebar)
-                .gesture(dropStartGesture(proxy: proxy))
+            if FeatureFlags.roadPickVia {
+                map(usesSidebar: usesSidebar)
+                    .gesture(roadPickGesture(proxy: proxy))
+                    .overlay(alignment: .top) { roadPickToastOverlay }
+                    .confirmationDialog(
+                        "Via point",
+                        isPresented: roadPickRemovalPresented,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Remove", role: .destructive) {
+                            if let id = roadPickRemovalID {
+                                viewModel.removeRoadPickVia(id)
+                            }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    }
+            } else {
+                map(usesSidebar: usesSidebar)
+                    .gesture(dropStartGesture(proxy: proxy))
+            }
+        }
+    }
+
+    private var roadPickRemovalPresented: Binding<Bool> {
+        Binding(
+            get: { roadPickRemovalID != nil },
+            set: { if !$0 { roadPickRemovalID = nil } }
+        )
+    }
+
+    @ViewBuilder
+    private var roadPickToastOverlay: some View {
+        if let toast = viewModel.roadPickToast {
+            HStack(spacing: 12) {
+                Text(toast.message)
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier(AccessibilityID.roadPickToast)
+                if toast.offersUndo {
+                    Button("Undo") { viewModel.undoRoadPick() }
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier(AccessibilityID.roadPickUndo)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(.regularMaterial, in: Capsule())
+            .padding(.top, 12)
+            .padding(.horizontal, 16)
         }
     }
 
@@ -337,7 +389,16 @@ struct ContentView: View {
             // Waypoint markers. An empty ForEach is omitted: during a replan
             // it is a focus container with no children. Tags are inert on the
             // phone map, which has no selection binding.
-            if !viewModel.waypoints.isEmpty {
+            if FeatureFlags.roadPickVia {
+                let pins = Array(viewModel.waypoints.enumerated()).filter { !$0.element.isRoadPickVia }
+                if !pins.isEmpty {
+                    ForEach(pins, id: \.element.id) { index, waypoint in
+                        Marker(waypoint.name, systemImage: markerIcon(for: index), coordinate: waypoint.coordinate)
+                            .tint(index == 0 ? .green : (index == viewModel.waypoints.count - 1 ? .red : .orange))
+                            .tag(waypoint.id)
+                    }
+                }
+            } else if !viewModel.waypoints.isEmpty {
                 ForEach(Array(viewModel.waypoints.enumerated()), id: \.element.id) { index, waypoint in
                     Marker(waypoint.name, systemImage: markerIcon(for: index), coordinate: waypoint.coordinate)
                         .tint(index == 0 ? .green : (index == viewModel.waypoints.count - 1 ? .red : .orange))
@@ -367,6 +428,33 @@ struct ContentView: View {
                                 lineWidth: 5
                             )
                     }
+                }
+            }
+
+            if FeatureFlags.roadPickVia {
+                let vias = viewModel.waypoints.filter(\.isRoadPickVia)
+                if !vias.isEmpty {
+                ForEach(vias) { via in
+                    Annotation("", coordinate: via.coordinate, anchor: .center) {
+                        Button {
+                            roadPickRemovalID = via.id
+                        } label: {
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 16, height: 16)
+                                .overlay {
+                                    Circle()
+                                        .fill(Color.blue)
+                                        .frame(width: 8, height: 8)
+                                }
+                        }
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                        .accessibilityLabel("Via")
+                        .accessibilityIdentifier(AccessibilityID.roadPickVia(via.id))
+                    }
+                    .annotationTitles(.hidden)
+                }
                 }
             }
 
@@ -1069,6 +1157,24 @@ struct ContentView: View {
             center: coordinate,
             span: MKCoordinateSpan(latitudeDelta: spanDelta, longitudeDelta: spanDelta)
         ))
+    }
+
+    /// Long-press once a route is up. On the road, within about 50 m, that
+    /// becomes the single via. Off the road, the rider is told to press a
+    /// road. Before a route exists, this is still the start drop.
+    private func roadPickGesture(proxy: MapProxy) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.5)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+            .onEnded { value in
+                guard case let .second(true, drag?) = value,
+                      let coordinate = proxy.convert(drag.location, from: .local) else { return }
+                switch MapLongPress.action(roadPickEnabled: true, hasRoute: !viewModel.legs.isEmpty) {
+                case .pickRoad:
+                    Task { await viewModel.pickRoad(at: coordinate) }
+                case .dropStart:
+                    dropStart(at: coordinate)
+                }
+            }
     }
 
     /// A long press on the map drops a start point at the pressed location.

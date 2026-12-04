@@ -191,4 +191,47 @@ final class NavigationLauncherTests: XCTestCase {
             ["A", "New", "B"]
         )
     }
+
+    func testRoadPickViaIsHandedOffEvenOnFastest() {
+        let line = elbow()
+        let via = Waypoint(name: "Via", coordinate: line[20], isRoadPickVia: true)
+        let stops = [
+            waypoint("A", lat: 0, lon: 0),
+            via,
+            waypoint("B", lat: 0.5, lon: 0.5),
+        ]
+        let handed = NavigationLauncher.handoffWaypoints(
+            stops,
+            line: line,
+            style: .fastest,
+            maxTotal: NavigationLauncher.googleMapsMaxWaypoints + 2
+        )
+        XCTAssertEqual(handed.map(\.name), ["A", "Via", "B"])
+        XCTAssertTrue(handed[1].isRoadPickVia)
+        XCTAssertLessThanOrEqual(handed.count - 2, NavigationLauncher.googleMapsMaxWaypoints)
+    }
+
+    func testRoadPickViaDoesNotExceedGoogleMapsMiddleStops() {
+        var riders = [waypoint("A", lat: 0, lon: 0)]
+        for index in 1...NavigationLauncher.googleMapsMaxWaypoints {
+            riders.append(waypoint("S\(index)", lat: Double(index) * 0.01, lon: 0))
+        }
+        riders.append(waypoint("B", lat: 0.5, lon: 0.5))
+        let via = Waypoint(
+            name: "Via",
+            coordinate: CLLocationCoordinate2D(latitude: 0.04, longitude: 0),
+            isRoadPickVia: true
+        )
+        var withVia = riders
+        withVia.insert(via, at: 4)
+        let handed = NavigationLauncher.handoffWaypoints(
+            withVia,
+            line: elbow(),
+            style: .fastest,
+            maxTotal: NavigationLauncher.googleMapsMaxWaypoints + 2
+        )
+        XCTAssertEqual(handed.map(\.name), riders.map(\.name))
+        XCTAssertFalse(handed.contains(where: \.isRoadPickVia))
+        XCTAssertLessThanOrEqual(handed.count - 2, NavigationLauncher.googleMapsMaxWaypoints)
+    }
 }
