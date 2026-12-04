@@ -1170,7 +1170,7 @@ struct ContentView: View {
                       let coordinate = proxy.convert(drag.location, from: .local) else { return }
                 switch MapLongPress.action(roadPickEnabled: true, hasRoute: !viewModel.legs.isEmpty) {
                 case .pickRoad:
-                    Task { await viewModel.pickRoad(at: coordinate) }
+                    viewModel.pickRoad(at: coordinate)
                 case .dropStart:
                     dropStart(at: coordinate)
                 }

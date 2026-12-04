@@ -396,4 +396,22 @@ final class FuelStopRidingTimeTests: XCTestCase {
             "150 mi · 2h 40m riding (40m since last)"
         )
     }
+
+    func testWaypointCaptionSinceLastSkipsAHiddenVia() {
+        // Index 2 is the invisible via. "Since last" on the destination is
+        // the two legs after the cafe, not only the leg after the via.
+        let legs = [
+            leg(100 * mile, seconds: 2 * 3_600),
+            leg(40 * mile, seconds: 1 * 3_600),
+            leg(20 * mile, seconds: 30 * 60),
+        ]
+        XCTAssertEqual(
+            FuelStopRidingTime.waypointCaption(index: 3, legs: legs, previousIndex: 1, usesMetric: false),
+            "160 mi · 3h 30m riding (1h 30m since last)"
+        )
+        XCTAssertEqual(
+            FuelStopRidingTime.waypointCaption(index: 3, legs: legs, usesMetric: false),
+            "160 mi · 3h 30m riding (30m since last)"
+        )
+    }
 }

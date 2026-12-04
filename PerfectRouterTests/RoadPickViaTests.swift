@@ -309,4 +309,264 @@ final class RoadPickUndoTests: XCTestCase {
         ]
         XCTAssertTrue(viewModel.rideClockStops(includingFuelStops: false).isEmpty)
     }
+
+    func testRestorePutsBackLodgingHighlightsSuggestionsAndTheTwistyNote() {
+        let viewModel = RoutePlannerViewModel()
+        let origin = CLLocationCoordinate2D(latitude: 33, longitude: -82)
+        let inn = SuggestedStop(
+            name: "Inn",
+            coordinate: origin,
+            category: .lodging,
+            distanceAlongRoute: 1_000
+        )
+        viewModel.hotelEvenings = [
+            HotelEveningPlan(dayNumber: 1, options: [inn], widened: false, emptyMessage: nil)
+        ]
+        viewModel.rideHighlights = [
+            SuggestedStop(name: "Overlook", coordinate: origin, category: .attraction, distanceAlongRoute: 2_000)
+        ]
+        viewModel.suggestedStops = [
+            SuggestedStop(name: "Diner", coordinate: origin, category: .food, distanceAlongRoute: 3_000)
+        ]
+        var snapshot = viewModel.captureRoadPickSnapshot()
+        snapshot.plannedLodgingEvenings = [
+            HotelAlongRoute.Evening(
+                dayNumber: 1,
+                dayStartDistance: 0,
+                targetDistance: 80_000,
+                departureMinutes: 8 * 60,
+                ridingSeconds: 10 * 3_600
+            )
+        ]
+        snapshot.hotelLoadFailed = true
+        snapshot.twistyLimitationNote = RoutePlannerViewModel.twistyLimitationNote(missedLegs: 1, totalLegs: 3)
+
+        viewModel.hotelEvenings = []
+        viewModel.rideHighlights = [
+            SuggestedStop(name: "Via Sight", coordinate: origin, category: .attraction, distanceAlongRoute: 4_000)
+        ]
+        viewModel.suggestedStops = []
+
+        viewModel.restoreRoadPickSnapshot(snapshot)
+
+        XCTAssertEqual(viewModel.hotelEvenings.map(\.dayNumber), [1])
+        XCTAssertEqual(viewModel.hotelEvenings.first?.options.map(\.name), ["Inn"])
+        XCTAssertEqual(viewModel.plannedLodgingEvenings.map(\.dayNumber), [1])
+        XCTAssertTrue(viewModel.hotelLoadFailed)
+        XCTAssertEqual(viewModel.rideHighlights.map(\.name), ["Overlook"])
+        XCTAssertEqual(viewModel.suggestedStops.map(\.name), ["Diner"])
+        XCTAssertEqual(viewModel.twistyLimitationNote, snapshot.twistyLimitationNote)
+        XCTAssertNotNil(viewModel.twistyLimitationNote)
+    }
+
+    func testRidingCaptionSinceLastIncludesTheLegHiddenByTheVia() {
+        let viewModel = RoutePlannerViewModel()
+        viewModel.roadPickEnabledOverride = true
+        let start = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let mile = AppSettings.metersPerMile
+        let cafe = RoadPick.offset(start, northMeters: 0, eastMeters: 100 * mile)
+        let viaPoint = RoadPick.offset(start, northMeters: 0, eastMeters: 140 * mile)
+        let end = RoadPick.offset(start, northMeters: 0, eastMeters: 160 * mile)
+        viewModel.waypoints = [
+            Waypoint(name: "Start", coordinate: start),
+            Waypoint(name: "Cafe", coordinate: cafe),
+            Waypoint(name: "Via", coordinate: viaPoint, isRoadPickVia: true),
+            Waypoint(name: "End", coordinate: end),
+        ]
+        viewModel.legs = [
+            RoadPickProbeSupport.route(from: start, to: cafe, seconds: 2 * 3_600),
+            RoadPickProbeSupport.route(from: cafe, to: viaPoint, seconds: 1 * 3_600),
+            RoadPickProbeSupport.route(from: viaPoint, to: end, seconds: 30 * 60),
+        ]
+
+        let caption = viewModel.waypointRidingCaption(at: 3)
+        XCTAssertEqual(caption?.hasSuffix("(1h 30m since last)"), true, caption ?? "nil")
+        XCTAssertEqual(viewModel.waypointRidingCaption(at: 1)?.contains("since last"), false)
+    }
+
+    func testSnapProbeSkipsAFarNorthRoadAndKeepsANearOne() async throws {
+        let directions = ScriptedRoadDirections()
+        let viewModel = RoutePlannerViewModel(stopSearch: EmptyCorridorSearch(), directions: directions)
+        viewModel.roadPickEnabledOverride = true
+        let start = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let end = RoadPick.offset(start, northMeters: 0, eastMeters: 5_000)
+        let mid = RoadPick.offset(start, northMeters: 0, eastMeters: 2_500)
+        let press = RoadPick.offset(mid, northMeters: 10, eastMeters: 0)
+        directions.farRoad = [
+            RoadPick.offset(start, northMeters: 200, eastMeters: 0),
+            RoadPick.offset(end, northMeters: 200, eastMeters: 0),
+        ]
+        directions.nearRoad = [start, end]
+        directions.useFarRoadOnFirstShortHop = true
+        viewModel.waypoints = [
+            Waypoint(name: "Start", coordinate: start),
+            Waypoint(name: "End", coordinate: end),
+        ]
+        viewModel.legs = [RoadPickProbeSupport.route(from: start, to: end, seconds: 600)]
+
+        viewModel.pickRoad(at: press)
+        await viewModel.waitForRoadPickGesture()
+
+        let via = try XCTUnwrap(viewModel.waypoints.first(where: \.isRoadPickVia))
+        XCTAssertLessThanOrEqual(RoadPick.meters(press, via.coordinate), RoadPick.snapRadiusMeters)
+        XCTAssertGreaterThanOrEqual(directions.shortHopCalls, 2)
+        XCTAssertNotEqual(viewModel.roadPickToast?.message, RoutePlannerViewModel.roadPickMissCopy)
+    }
+
+    func testRemoveRetiresTheInFlightSnapSoItCannotInsertTheViaAgain() async {
+        let directions = ScriptedRoadDirections()
+        let viewModel = RoutePlannerViewModel(stopSearch: EmptyCorridorSearch(), directions: directions)
+        viewModel.roadPickEnabledOverride = true
+        let start = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let end = RoadPick.offset(start, northMeters: 0, eastMeters: 5_000)
+        let mid = RoadPick.offset(start, northMeters: 0, eastMeters: 2_500)
+        let press = RoadPick.offset(mid, northMeters: 10, eastMeters: 0)
+        let near = [start, end]
+        directions.nearRoad = near
+        directions.farRoad = near
+        directions.holdFirstShortHop = true
+        let via = Waypoint(name: "Via", coordinate: mid, isRoadPickVia: true)
+        viewModel.waypoints = [
+            Waypoint(name: "Start", coordinate: start),
+            via,
+            Waypoint(name: "End", coordinate: end),
+        ]
+        viewModel.legs = [
+            RoadPickProbeSupport.route(from: start, to: mid, seconds: 300),
+            RoadPickProbeSupport.route(from: mid, to: end, seconds: 300),
+        ]
+
+        viewModel.pickRoad(at: press)
+        let token = viewModel.roadPickSearch
+        let held = await Self.probeHeld(directions, within: .seconds(2))
+        defer { directions.releaseProbe() }
+        XCTAssertTrue(held)
+        guard held else { return }
+        viewModel.removeRoadPickVia(via.id)
+        XCTAssertNotEqual(viewModel.roadPickSearch, token)
+        directions.releaseProbe()
+        await viewModel.waitForRoadPickGesture()
+
+        XCTAssertFalse(viewModel.waypoints.contains(where: \.isRoadPickVia))
+        XCTAssertTrue(directions.probeWasCancelled)
+    }
+
+    private static func probeHeld(_ directions: ScriptedRoadDirections, within timeout: Duration) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask { @MainActor in
+                await directions.waitUntilProbeHeld()
+                return true
+            }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+                return false
+            }
+            let won = await group.next() ?? false
+            group.cancelAll()
+            return won
+        }
+    }
+}
+
+@MainActor
+private final class EmptyCorridorSearch: StopSearching {
+    func findStops(
+        category: StopCategory,
+        alongLegs legs: [MKRoute],
+        sampleDistances: [CLLocationDistance]?,
+        corridorRadiusMeters: CLLocationDistance?,
+        generation: Int
+    ) async -> CorridorSearchResult {
+        CorridorSearchResult(stops: [], status: .completed, succeeded: 0, failed: 0, throttled: 0)
+    }
+
+    func findFood(
+        near coordinate: CLLocationCoordinate2D,
+        alongPolylines legPolylines: [[CLLocationCoordinate2D]]
+    ) async -> [SuggestedStop] {
+        []
+    }
+}
+
+enum RoadPickProbeSupport {
+    static func route(
+        from origin: CLLocationCoordinate2D,
+        to destination: CLLocationCoordinate2D,
+        seconds: TimeInterval
+    ) -> MKRoute {
+        let distance = CLLocation(latitude: origin.latitude, longitude: origin.longitude)
+            .distance(from: CLLocation(latitude: destination.latitude, longitude: destination.longitude))
+        return StubMKRoute(
+            name: "leg",
+            coordinates: [origin, destination],
+            distance: max(distance, 1),
+            expectedTravelTime: seconds,
+            hasHighways: false
+        )
+    }
+}
+
+/// Snap probes are the short hops. The first can be a farther road; a later
+/// one is the road under the press. A held first hop is the in-flight press.
+@MainActor
+private final class ScriptedRoadDirections: DirectionsProviding {
+    var nearRoad: [CLLocationCoordinate2D] = []
+    var farRoad: [CLLocationCoordinate2D] = []
+    var useFarRoadOnFirstShortHop = false
+    var holdFirstShortHop = false
+    private(set) var shortHopCalls = 0
+    private(set) var probeWasCancelled = false
+    private var probeHeld = false
+    private var hold: CheckedContinuation<Void, Never>?
+    private var holdWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func waitUntilProbeHeld() async {
+        if probeHeld { return }
+        await withCheckedContinuation { holdWaiters.append($0) }
+    }
+
+    func releaseProbe() {
+        hold?.resume()
+        hold = nil
+    }
+
+    func calculateRoutes(
+        from origin: CLLocationCoordinate2D,
+        to destination: CLLocationCoordinate2D,
+        avoidsHighways: Bool,
+        avoidsTolls: Bool,
+        alternates: Bool,
+        departure: Date
+    ) async throws -> [MKRoute] {
+        let hop = CLLocation(latitude: origin.latitude, longitude: origin.longitude)
+            .distance(from: CLLocation(latitude: destination.latitude, longitude: destination.longitude))
+        let coordinates: [CLLocationCoordinate2D]
+        if hop < 1_000 {
+            shortHopCalls += 1
+            if holdFirstShortHop && shortHopCalls == 1 {
+                holdFirstShortHop = false
+                probeHeld = true
+                let waiters = holdWaiters
+                holdWaiters = []
+                waiters.forEach { $0.resume() }
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    hold = continuation
+                }
+                probeWasCancelled = Task.isCancelled
+            }
+            coordinates = (useFarRoadOnFirstShortHop && shortHopCalls == 1) ? farRoad : nearRoad
+        } else {
+            coordinates = [origin, destination]
+        }
+        let distance = max(hop, 1)
+        return [
+            StubMKRoute(
+                name: "scripted",
+                coordinates: coordinates,
+                distance: distance,
+                expectedTravelTime: max(distance / 25, 1),
+                hasHighways: false
+            )
+        ]
+    }
 }
