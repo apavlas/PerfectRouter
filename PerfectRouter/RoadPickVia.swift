@@ -154,10 +154,9 @@ enum RoadPick {
         return RouteGeometry.distanceFromRoute(of: via, alongPolylines: legLines) <= viaOnLegMeters
     }
 
-    /// True when `updated` turns around to reach `via`: it rides some
-    /// stretch near the via both ways, and the previous route did not, or
-    /// the excursion off the previous route is a spur far longer than the
-    /// straight-out detour.
+    /// True when `updated` adds an out-and-back near `via` that is long
+    /// enough to be a real reversal and shorter than `shortOutAndBackMeters`.
+    /// A longer doubled stretch is a fair detour.
     static func rejects(
         previous: [CLLocationCoordinate2D],
         updated: [CLLocationCoordinate2D],
@@ -166,20 +165,20 @@ enum RoadPick {
     ) -> Bool {
         _ = viaOffRouteMeters
         guard updated.count >= 2 else { return false }
-        let previousOverlap = oppositeOverlap(near: via, on: previous)
-        let addedReversal = oppositeOverlap(near: via, on: updated) - previousOverlap
-        // `oppositeOverlap` counts both directions, so half is the
-        // one-way length of the doubled stretch.
-        let addedEachWay = addedReversal / 2
-        return addedEachWay > minimumBacktrackMeters
-            && addedEachWay < shortOutAndBackMeters
+        // One-way meters of road the via newly rides both ways.
+        let addedReversal = doubledMeters(near: via, on: updated)
+            - doubledMeters(near: via, on: previous)
+        return addedReversal > minimumBacktrackMeters
+            && addedReversal < shortOutAndBackMeters
     }
 
     // MARK: - Opposite overlap near the via
 
-    /// How much of `line`, within `reversalNeighborhoodMeters` of `via`,
-    /// is ridden in both directions. Each piece is counted once.
-    private static func oppositeOverlap(
+    /// One-way length of road within `reversalNeighborhoodMeters` of `via`
+    /// that `line` rides in both directions. A meter is counted once when
+    /// a pass is split across samples, and a later traversal of that same
+    /// meter does not count again.
+    private static func doubledMeters(
         near via: CLLocationCoordinate2D,
         on line: [CLLocationCoordinate2D]
     ) -> CLLocationDistance {
@@ -193,7 +192,8 @@ enum RoadPick {
         let parts = pieces(of: samples, origin: via)
         guard parts.count >= 2 else { return 0 }
         let index = Grid(pieces: parts, cell: sameStretchMeters)
-        var covered = [CLLocationDistance](repeating: 0, count: parts.count)
+        var covered = Array(repeating: [Interval](), count: parts.count)
+        var doubled: CLLocationDistance = 0
         for later in parts.indices {
             let piece = parts[later]
             // Distance from the via (the flat origin) to the piece itself,
@@ -204,29 +204,126 @@ enum RoadPick {
             // 150 m piece's end is ~75 m from its midpoint, past the two
             // 18 m cells the midpoint lookup reaches.
             for earlier in index.neighbors(along: piece, radius: 2) where earlier < later {
-                let overlap = oppositeOverlap(parts[earlier], piece)
-                guard overlap > 0 else { continue }
-                covered[earlier] = max(covered[earlier], overlap)
-                covered[later] = max(covered[later], overlap)
+                guard let span = overlapSpan(parts[earlier], piece) else { continue }
+                // Copy out of `covered`: two subscripts of one array cannot
+                // both be `inout` at the same time.
+                var coveredEarlier = covered[earlier]
+                var coveredLater = covered[later]
+                doubled += claim(
+                    span,
+                    coveredA: &coveredEarlier,
+                    coveredB: &coveredLater
+                )
+                covered[earlier] = coveredEarlier
+                covered[later] = coveredLater
             }
         }
-        return covered.reduce(0, +)
+        return doubled
     }
 
-    /// Length of `b` that lies back along `a`, when the two pieces run
-    /// opposite directions and sit on the same stretch. Zero otherwise.
-    private static func oppositeOverlap(_ a: Piece, _ b: Piece) -> CLLocationDistance {
-        guard a.length > 1, b.length > 1 else { return 0 }
+    /// Where `a` and `b` run opposite directions on the same stretch, as
+    /// parameter intervals along each piece. Nil when they don't.
+    private static func overlapSpan(_ a: Piece, _ b: Piece) -> (onA: Interval, onB: Interval)? {
+        guard a.length > 1, b.length > 1 else { return nil }
         let cos = (a.dx * b.dx + a.dy * b.dy) / (a.length * b.length)
-        guard cos <= -0.85 else { return 0 }
-        guard closest(a, b) <= sameStretchMeters else { return 0 }
-        let ux = a.dx / a.length
-        let uy = a.dy / a.length
-        let b0 = (b.ax - a.ax) * ux + (b.ay - a.ay) * uy
-        let b1 = (b.bx - a.ax) * ux + (b.by - a.ay) * uy
-        let lo = max(0, min(b0, b1))
-        let hi = min(a.length, max(b0, b1))
-        return max(0, hi - lo)
+        guard cos <= -0.85 else { return nil }
+        guard closest(a, b) <= sameStretchMeters else { return nil }
+        let onA = projectedInterval(of: b, onto: a)
+        let onB = projectedInterval(of: a, onto: b)
+        guard onA.hi > onA.lo, onB.hi > onB.lo else { return nil }
+        return (onA, onB)
+    }
+
+    private static func projectedInterval(of other: Piece, onto piece: Piece) -> Interval {
+        let ux = piece.dx / piece.length
+        let uy = piece.dy / piece.length
+        let start = (other.ax - piece.ax) * ux + (other.ay - piece.ay) * uy
+        let end = (other.bx - piece.ax) * ux + (other.by - piece.ay) * uy
+        return Interval(
+            lo: max(0, min(start, end)),
+            hi: min(piece.length, max(start, end))
+        )
+    }
+
+    /// Length of `span` that neither piece has already counted as doubled.
+    /// The whole span is then marked on both pieces, so the rest of a pass
+    /// that fell on the next sample still counts, and a third traversal of
+    /// this stretch does not.
+    private static func claim(
+        _ span: (onA: Interval, onB: Interval),
+        coveredA: inout [Interval],
+        coveredB: inout [Interval]
+    ) -> CLLocationDistance {
+        let onA = span.onA
+        let onB = span.onB
+        let aLen = onA.hi - onA.lo
+        let bLen = onB.hi - onB.lo
+        guard aLen > 1e-6, bLen > 1e-6 else { return 0 }
+
+        var blocked: [Interval] = []
+        for interval in coveredA {
+            let lo = max(interval.lo, onA.lo)
+            let hi = min(interval.hi, onA.hi)
+            if hi > lo {
+                blocked.append(Interval(lo: (lo - onA.lo) / aLen, hi: (hi - onA.lo) / aLen))
+            }
+        }
+        for interval in coveredB {
+            let lo = max(interval.lo, onB.lo)
+            let hi = min(interval.hi, onB.hi)
+            if hi > lo {
+                // B runs against A, so B's high parameter is t = 0.
+                let t0 = (onB.hi - hi) / bLen
+                let t1 = (onB.hi - lo) / bLen
+                blocked.append(Interval(lo: min(t0, t1), hi: max(t0, t1)))
+            }
+        }
+
+        let added = subtract(Interval(lo: 0, hi: 1), removing: blocked)
+            .reduce(0.0) { $0 + ($1.hi - $1.lo) * aLen }
+        coveredA = inserting(onA, into: coveredA)
+        coveredB = inserting(onB, into: coveredB)
+        return added
+    }
+
+    private static func subtract(_ whole: Interval, removing blocked: [Interval]) -> [Interval] {
+        var free = [whole]
+        for block in blocked {
+            let cut = Interval(lo: max(0, block.lo), hi: min(1, block.hi))
+            guard cut.hi - cut.lo > 1e-9 else { continue }
+            var next: [Interval] = []
+            for piece in free {
+                if cut.hi <= piece.lo || cut.lo >= piece.hi {
+                    next.append(piece)
+                    continue
+                }
+                if cut.lo > piece.lo {
+                    next.append(Interval(lo: piece.lo, hi: cut.lo))
+                }
+                if cut.hi < piece.hi {
+                    next.append(Interval(lo: cut.hi, hi: piece.hi))
+                }
+            }
+            free = next
+        }
+        return free.filter { $0.hi - $0.lo > 1e-9 }
+    }
+
+    private static func inserting(_ interval: Interval, into covered: [Interval]) -> [Interval] {
+        var merged: [Interval] = []
+        var pending = interval
+        for current in covered.sorted(by: { $0.lo < $1.lo }) {
+            if current.hi < pending.lo {
+                merged.append(current)
+            } else if pending.hi < current.lo {
+                merged.append(pending)
+                pending = current
+            } else {
+                pending = Interval(lo: min(pending.lo, current.lo), hi: max(pending.hi, current.hi))
+            }
+        }
+        merged.append(pending)
+        return merged
     }
 
     private static func closest(_ a: Piece, _ b: Piece) -> Double {
@@ -256,6 +353,12 @@ enum RoadPick {
     private struct Flat {
         var x: Double
         var y: Double
+    }
+
+    /// A range along a piece, in meters from the piece's start.
+    private struct Interval {
+        var lo: Double
+        var hi: Double
     }
 
     private struct Piece {

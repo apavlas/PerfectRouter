@@ -153,6 +153,96 @@ final class RoadPickViaTests: XCTestCase {
         ))
     }
 
+    /// Vertices every `step` meters from `start` through `end`. `step` is
+    /// under the reversal sample spacing, so resampling leaves these
+    /// vertices as the pieces.
+    private func eastward(from start: Double, through end: Double, step: Double) -> [CLLocationCoordinate2D] {
+        var meters = [start]
+        let direction = end >= start ? 1.0 : -1.0
+        var cursor = start
+        while direction * (end - cursor) > step + 1e-6 {
+            cursor += direction * step
+            meters.append(cursor)
+        }
+        if abs(meters[meters.count - 1] - end) > 1e-6 {
+            meters.append(end)
+        }
+        return meters.map { east($0) }
+    }
+
+    func testAnOffsetOutAndBackOverOneKilometerIsKept() {
+        // The way back is sampled 50 m off the way out, so each 100 m
+        // piece overlaps two pieces on the other pass. Keeping only the
+        // larger overlap measured this 1.5 km out-and-back as about
+        // 0.75 km and rejected it.
+        let out = eastward(from: 0, through: 1_550, step: 100)
+        let back = eastward(from: 1_550, through: 50, step: 100)
+        XCTAssertFalse(RoadPick.rejects(
+            previous: [east(0), east(3_000)],
+            updated: out + back.dropFirst(),
+            via: east(1_550),
+            viaOffRouteMeters: 0
+        ))
+    }
+
+    func testAShortOffsetOutAndBackIsRejected() {
+        // Same half-piece shift, but the doubled road is 600 m. Splitting
+        // the pass across samples must not hide a short out-and-back.
+        let out = eastward(from: 0, through: 650, step: 100)
+        let back = eastward(from: 650, through: 50, step: 100)
+        XCTAssertTrue(RoadPick.rejects(
+            previous: [east(0), east(2_000)],
+            updated: out + back.dropFirst(),
+            via: east(650),
+            viaOffRouteMeters: 0
+        ))
+    }
+
+    func testAShortThereAndBackAndContinueIsRejected() {
+        // 900 m ridden out, back, and forward again. Three traversals of
+        // that stretch used to add up like 1.35 km, so the via was kept.
+        // The doubled road is still 900 m each way.
+        let out = eastward(from: 0, through: 2_000, step: 100)
+        let back = eastward(from: 2_000, through: 1_100, step: 100)
+        let onward = eastward(from: 1_100, through: 3_600, step: 100)
+        XCTAssertTrue(RoadPick.rejects(
+            previous: [east(0), east(4_000)],
+            updated: out + back.dropFirst() + onward.dropFirst(),
+            via: east(2_000),
+            viaOffRouteMeters: 0
+        ))
+    }
+
+    func testALongThereAndBackAndContinueIsKept() {
+        // Same shape, 1.2 km each way. A third traversal does not shrink
+        // a fair detour under the 1 km line.
+        let out = eastward(from: 0, through: 2_000, step: 100)
+        let back = eastward(from: 2_000, through: 800, step: 100)
+        let onward = eastward(from: 800, through: 3_600, step: 100)
+        XCTAssertFalse(RoadPick.rejects(
+            previous: [east(0), east(4_000)],
+            updated: out + back.dropFirst() + onward.dropFirst(),
+            via: east(2_000),
+            viaOffRouteMeters: 0
+        ))
+    }
+
+    func testContinuingOverAnExistingReversalAddsNoNewOutAndBack() {
+        // The previous ride already doubled 900 m. Updated rides that
+        // stretch a third time and continues. That is not a new
+        // out-and-back, so the via is kept.
+        let out = eastward(from: 1_100, through: 2_000, step: 100)
+        let back = eastward(from: 2_000, through: 1_100, step: 100)
+        let previous = out + back.dropFirst()
+        let onward = eastward(from: 1_100, through: 3_600, step: 100)
+        XCTAssertFalse(RoadPick.rejects(
+            previous: previous,
+            updated: previous + onward.dropFirst(),
+            via: east(2_000),
+            viaOffRouteMeters: 0
+        ))
+    }
+
     /// A straight line sampled into `segments` equal pieces.
     private func sampledLine(
         from a: CLLocationCoordinate2D,
