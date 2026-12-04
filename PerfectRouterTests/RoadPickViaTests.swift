@@ -121,25 +121,117 @@ final class RoadPickViaTests: XCTestCase {
         ))
     }
 
-    func testASpurMuchLongerThanTheStraightOutDetourIsRejected() {
-        // Out to a road 80 m off, a kilometre along, back on a road 40 m
-        // farther, and rejoin 200 m down the previous route. The two
-        // directions are not the same stretch, but the loop is far longer
-        // than twice the via's distance off the route.
-        let leave = east(2_000)
-        let rejoin = east(2_200)
-        let out = north(of: leave, 80)
-        let far = north(of: east(3_000), 80)
-        let back = north(of: east(3_000), 120)
-        let home = north(of: rejoin, 120)
-        let previous = [east(0), east(5_000)]
-        let updated = [east(0), leave, out, far, back, home, rejoin, east(5_000)]
+    func testADoubledStretchUnderOneKilometerIsRejected() {
+        // 800 m out and back on the same side road: under the 1 km
+        // snap-glitch line, so the via is rejected and the old line stays.
+        let leave = east(5_000)
+        let via = north(of: leave, 800)
+        let previous = [east(0), east(10_000)]
+        let updated = [east(0), leave, via, leave, east(10_000)]
         XCTAssertTrue(RoadPick.rejects(
             previous: previous,
             updated: updated,
-            via: back,
-            viaOffRouteMeters: 120
+            via: via,
+            viaOffRouteMeters: 800
         ))
+    }
+
+    func testAOneAndAHalfKilometerDoubledStretchAndASevenKilometerSpurAreAccepted() {
+        // 1.5 km back along the previous road, then a 7 km side spur to
+        // the via and back. Both doubled stretches are over 1 km each
+        // way, so this is a fair detour, not a snap glitch.
+        let turn = east(10_000)
+        let back = east(8_500)
+        let via = north(of: back, 7_000)
+        let previous = [east(0), east(20_000)]
+        let updated = [east(0), turn, back, via, back, east(20_000)]
+        XCTAssertFalse(RoadPick.rejects(
+            previous: previous,
+            updated: updated,
+            via: via,
+            viaOffRouteMeters: 7_000
+        ))
+    }
+
+    /// A straight line sampled into `segments` equal pieces.
+    private func sampledLine(
+        from a: CLLocationCoordinate2D,
+        to b: CLLocationCoordinate2D,
+        segments: Int
+    ) -> [CLLocationCoordinate2D] {
+        (0...segments).map { step in
+            let t = Double(step) / Double(segments)
+            return CLLocationCoordinate2D(
+                latitude: a.latitude + (b.latitude - a.latitude) * t,
+                longitude: a.longitude + (b.longitude - a.longitude) * t
+            )
+        }
+    }
+
+    /// AC 6, amended: a via 2 mi behind the start still makes the ride
+    /// run back past the start and then forward again (~2 mi each way,
+    /// +408 mi on this 280 mi line). That doubled stretch is over the
+    /// 1 km snap-glitch line, so it is a fair detour and is accepted on
+    /// a sparse (1- and 24-segment) and a dense (3,000-point) line. The
+    /// ≤150 m resampling is what makes the check see the same overlap
+    /// at every density.
+    func testAViaJustBehindTheStartIsAcceptedOnASparseLine() {
+        let miles = AppSettings.metersPerMile
+        let end = north(of: origin, 280 * miles)
+        let via = north(of: origin, -2 * miles)
+        for segments in [1, 24, 3_000] {
+            let previous = sampledLine(from: origin, to: end, segments: segments)
+            let updated = sampledLine(from: origin, to: via, segments: max(1, segments / 100))
+                + sampledLine(from: via, to: end, segments: segments).dropFirst()
+            XCTAssertFalse(
+                RoadPick.rejects(
+                    previous: previous,
+                    updated: Array(updated),
+                    via: via,
+                    viaOffRouteMeters: 2 * miles
+                ),
+                "segments=\(segments)"
+            )
+        }
+    }
+
+    /// The same behind-the-start press when each leg through the via is
+    /// sampled on its own (25 points per leg, as the stub builds it).
+    /// One mile each way is still over 1 km, so the via is accepted.
+    func testABehindStartViaWithPerLegSamplingIsAccepted() {
+        let miles = AppSettings.metersPerMile
+        let end = north(of: origin, 280 * miles)
+        let via = north(of: origin, -1 * miles)
+        let previous = sampledLine(from: origin, to: end, segments: 24)
+        let updated = sampledLine(from: origin, to: via, segments: 24)
+            + sampledLine(from: via, to: end, segments: 24).dropFirst()
+        XCTAssertFalse(RoadPick.rejects(
+            previous: previous,
+            updated: Array(updated),
+            via: via,
+            viaOffRouteMeters: 1 * miles
+        ))
+    }
+
+    /// Densifying must not turn a legitimate side road into a rejection:
+    /// a parallel road 200 m off that rejoins at the end stays accepted on
+    /// a sparse and a dense line.
+    func testAParallelRoadStaysAcceptedWhateverThePointCount() {
+        for segments in [1, 24, 3_000] {
+            let previous = sampledLine(from: east(0), to: east(200_000), segments: segments)
+            let updated = [east(0), north(of: east(0), 200)]
+                + sampledLine(from: north(of: east(0), 200), to: north(of: east(200_000), 200), segments: segments).dropFirst()
+                + [east(200_000)]
+            XCTAssertFalse(
+                RoadPick.rejects(
+                    previous: previous,
+                    updated: Array(updated),
+                    via: north(of: east(100_000), 200),
+                    viaOffRouteMeters: 200
+                ),
+                "segments=\(segments)"
+            )
+        }
     }
 
     // MARK: - Delta

@@ -1169,15 +1169,20 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     }
 
     /// `stopSearch` replaces the gas and food lookups in unit tests. UI test
-    /// launches still get `UITestStubServices`.
-    init(stopSearch: (any StopSearching)?) {
+    /// launches still get `UITestStubServices`. `directions` replaces the
+    /// directions provider in unit tests (a leg that fails to route, or a
+    /// known road-shaped line).
+    init(
+        stopSearch: (any StopSearching)?,
+        directions: (any DirectionsProviding)? = nil
+    ) {
         let stubs = UITestStubLaunch.isEnabled ? UITestStubServices() : nil
         if let stubs {
             directionsProvider = stubs
             stopSearchOverride = stubs
             placeSearchOverride = stubs
         } else {
-            directionsProvider = MapKitDirectionsProvider()
+            directionsProvider = directions ?? MapKitDirectionsProvider()
             stopSearchOverride = stopSearch
             placeSearchOverride = nil
         }
@@ -7938,6 +7943,31 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         scheduleRecalculation()
     }
 
+    /// Unit tests only: commits `via` the way `pickRoad` does after the snap
+    /// (snapshot, insert in ride order, replan), without the snap probe and
+    /// without the compile-time flag, so the routing and fuel outcome of a
+    /// via can be tested against injected directions.
+    func commitRoadPickViaForTesting(_ via: Waypoint, at index: Int, offRouteMeters: CLLocationDistance) {
+        let riders = waypoints.filter { !$0.isRoadPickVia }
+        var placed = via
+        placed.isRoadPickVia = true
+        let snapshot = captureRoadPickSnapshot()
+        roadPickCommit = RoadPickCommit(
+            generation: calculatingGeneration + 1,
+            viaID: placed.id,
+            offRouteMeters: offRouteMeters,
+            snapshot: snapshot
+        )
+        waypoints = RoadPick.placing(placed, in: riders, at: index)
+        scheduleRecalculation()
+    }
+
+    /// Unit tests only: waits for the route task `scheduleRecalculation`
+    /// started, including its gas tail.
+    func waitForRouteCalculationForTesting() async {
+        await routeTask?.value
+    }
+
     /// Drops the via and replans. This is not Undo: the route is calculated
     /// again instead of putting the previous fuel list back.
     func removeRoadPickVia(_ id: UUID) {
@@ -8058,12 +8088,20 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         return nil
     }
 
-    /// The new line turns around to reach the via. Keep the previous route
-    /// and the previous fuel stops, and say so.
+    /// The new line turns around to reach the via, or a leg through the via
+    /// did not come back as a road line. Keep the previous route and the
+    /// previous fuel stops, and say so. Runs before `legs` is published and
+    /// before the gas search, so fuel only ever replans on accepted road legs.
     private func rejectCommittedRoadPick(newLegs: [MKRoute], calcGen: Int) -> Bool {
         guard let commit = roadPickCommit, commit.generation == calcGen,
               let via = waypoints.first(where: { $0.id == commit.viaID }) else { return false }
-        let updated = newLegs.flatMap { RouteGeometry.coordinates(of: $0.polyline) }
+        let legLines = newLegs.map { RouteGeometry.coordinates(of: $0.polyline) }
+        if !RoadPick.legsAreRoadLines(legLines, through: via.coordinate) {
+            restoreRoadPickSnapshot(commit.snapshot)
+            showRoadPickNotice(Self.roadPickDetourCopy)
+            return true
+        }
+        let updated = legLines.flatMap { $0 }
         guard RoadPick.rejects(
             previous: commit.snapshot.line,
             updated: updated,
