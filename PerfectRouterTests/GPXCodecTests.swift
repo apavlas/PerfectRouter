@@ -274,6 +274,27 @@ final class GPXCodecTests: XCTestCase {
 
     // MARK: - Share file
 
+    func testSharePresenterUsesTheDeeperSheetWhenItIsNotTheKeyWindow() {
+        let map = UIViewController()
+        let shareRide = UIViewController()
+        let chosen = GPXSharePresenter.preferredTarget([
+            .init(controller: map, depth: 0, isKeyWindow: true),
+            .init(controller: shareRide, depth: 2, isKeyWindow: false),
+        ])
+        XCTAssertTrue(chosen?.controller === shareRide)
+    }
+
+    func testSharePresenterStaysOnTheKeyWindowWhenNothingElseIsPresented() {
+        let map = UIViewController()
+        let other = UIViewController()
+        let chosen = GPXSharePresenter.preferredTarget([
+            .init(controller: other, depth: 0, isKeyWindow: false),
+            .init(controller: map, depth: 0, isKeyWindow: true),
+        ])
+        XCTAssertTrue(chosen?.controller === map)
+        XCTAssertNil(GPXSharePresenter.preferredTarget([]))
+    }
+
     func testActivityItemHandsTheFileToTheShareSheet() {
         let url = URL(fileURLWithPath: "/tmp/PerfectRouter-20260929-1605.gpx")
         let item = GPXFileActivityItem(fileURL: url)

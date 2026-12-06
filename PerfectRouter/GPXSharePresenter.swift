@@ -49,9 +49,43 @@ final class GPXFileActivityItem: NSObject, UIActivityItemSource {
     }
 }
 
-/// Presents `UIActivityViewController` on the frontmost view controller,
-/// including when Share Ride is already a sheet.
+/// Presents `UIActivityViewController` on the frontmost view controller.
+///
+/// On a 13-inch iPad the planning sheet, with Share Ride on top of it, can
+/// live in a window that is not the key window. The share sheet is presented
+/// from the deepest sheet in any visible window.
 enum GPXSharePresenter {
+    /// One on-screen controller that could host the share sheet.
+    struct PresentationTarget {
+        var controller: UIViewController
+        /// How many sheets are stacked on this window's root. Share Ride on
+        /// top of Plan Ride is deeper than the map window.
+        var depth: Int
+        var isKeyWindow: Bool
+    }
+
+    /// The sheet the rider is looking at. A deeper stack wins. Equal depth
+    /// stays on the key window, which is the only window on iPhone.
+    static func preferredTarget(_ targets: [PresentationTarget]) -> PresentationTarget? {
+        targets.max { lhs, rhs in
+            if lhs.depth != rhs.depth { return lhs.depth < rhs.depth }
+            if lhs.isKeyWindow != rhs.isKeyWindow { return rhs.isKeyWindow }
+            return false
+        }
+    }
+
+    /// Root plus every sheet presented on it, skipping one that is already
+    /// going away.
+    static func deepestPresented(from root: UIViewController) -> (controller: UIViewController, depth: Int) {
+        var top = root
+        var depth = 0
+        while let presented = top.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+            depth += 1
+        }
+        return (top, depth)
+    }
+
     @MainActor
     static func present(fileURL: URL) {
         let item = GPXFileActivityItem(fileURL: fileURL)
@@ -69,12 +103,20 @@ enum GPXSharePresenter {
     @MainActor
     private static func topViewController() -> UIViewController? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-        let window = scene?.windows.first { $0.isKeyWindow } ?? scene?.windows.first
-        var top = window?.rootViewController
-        while let presented = top?.presentedViewController {
-            top = presented
+        let active = scenes.filter { $0.activationState == .foregroundActive }
+        let scenesToSearch = active.isEmpty ? scenes : active
+        var targets: [PresentationTarget] = []
+        for scene in scenesToSearch {
+            for window in scene.windows where !window.isHidden && window.windowLevel == .normal {
+                guard let root = window.rootViewController else { continue }
+                let (controller, depth) = deepestPresented(from: root)
+                targets.append(PresentationTarget(
+                    controller: controller,
+                    depth: depth,
+                    isKeyWindow: window.isKeyWindow
+                ))
+            }
         }
-        return top
+        return preferredTarget(targets)?.controller
     }
 }
