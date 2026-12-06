@@ -1,5 +1,7 @@
 import XCTest
 import CoreLocation
+import UIKit
+import UniformTypeIdentifiers
 @testable import PerfectRouter
 
 /// Unit tests for GPX encode/decode: waypoints, optional track, filename, and
@@ -268,5 +270,68 @@ final class GPXCodecTests: XCTestCase {
             CLLocationCoordinate2D(latitude: -16.8, longitude: -179.999),
         ]
         XCTAssertEqual(GPXCodec.thinned(track).count, 3)
+    }
+
+    // MARK: - Share file
+
+    func testActivityItemHandsTheFileToTheShareSheet() {
+        let url = URL(fileURLWithPath: "/tmp/PerfectRouter-20260929-1605.gpx")
+        let item = GPXFileActivityItem(fileURL: url)
+        let sheet = UIActivityViewController(activityItems: ["placeholder"], applicationActivities: nil)
+        XCTAssertEqual(item.activityViewControllerPlaceholderItem(sheet) as? URL, url)
+        XCTAssertEqual(item.activityViewController(sheet, itemForActivityType: nil) as? URL, url)
+        XCTAssertEqual(
+            item.activityViewController(sheet, dataTypeIdentifierForActivityType: .airDrop),
+            GPXFileActivityItem.typeIdentifier
+        )
+        XCTAssertEqual(
+            item.activityViewController(sheet, subjectForActivityType: nil),
+            "PerfectRouter-20260929-1605"
+        )
+        XCTAssertTrue(
+            GPXFileActivityItem.typeIdentifier == "com.topografix.gpx"
+                || GPXFileActivityItem.typeIdentifier == UTType.xml.identifier
+        )
+    }
+
+    func testMakeGPXFileURLWritesNamedWaypointsAndSkipsTrackWithoutAPolyline() throws {
+        let viewModel = RoutePlannerViewModel()
+        viewModel.waypoints = [
+            waypoint("Home", lat: 33.4735, lon: -82.0105),
+            waypoint("Overlook", lat: 35.05, lon: -83.19),
+        ]
+        let date = Date(timeIntervalSince1970: 1_000_000)
+        let url = try XCTUnwrap(viewModel.makeGPXFileURL(date: date))
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(url.lastPathComponent, GPXCodec.suggestedFilename(date: date))
+        let xml = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(xml.hasPrefix("<?xml"))
+        XCTAssertTrue(xml.contains("</gpx>"))
+        XCTAssertTrue(xml.contains("<wpt lat=\"33.4735\" lon=\"-82.0105\">"))
+        XCTAssertTrue(xml.contains("<name>Home</name>"))
+        XCTAssertTrue(xml.contains("<name>Overlook</name>"))
+        XCTAssertFalse(xml.contains("<trk>"), "no calculated polyline means waypoints-only")
+        let decoded = try GPXCodec.decode(Data(contentsOf: url))
+        XCTAssertEqual(decoded.waypoints.map(\.name), ["Home", "Overlook"])
+    }
+
+    func testMakeGPXFileOmitsRoadPickVia() throws {
+        let viewModel = RoutePlannerViewModel()
+        viewModel.roadPickEnabledOverride = true
+        viewModel.waypoints = [
+            waypoint("Home", lat: 33.4735, lon: -82.0105),
+            Waypoint(
+                name: "US-129",
+                coordinate: CLLocationCoordinate2D(latitude: 34.5, longitude: -83.0),
+                isRoadPickVia: true
+            ),
+            waypoint("Overlook", lat: 35.05, lon: -83.19),
+        ]
+        let url = try XCTUnwrap(viewModel.makeGPXFileURL(date: Date(timeIntervalSince1970: 2_000_000)))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let xml = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertFalse(xml.contains("US-129"))
+        XCTAssertTrue(xml.contains("<name>Home</name>"))
+        XCTAssertTrue(xml.contains("<name>Overlook</name>"))
     }
 }
