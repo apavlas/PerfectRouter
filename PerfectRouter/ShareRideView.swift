@@ -18,8 +18,6 @@ struct ShareRideView: View {
     @State private var showingSaveGroupDialog = false
     @State private var saveGroupName = ""
 
-    /// Temporary GPX file prepared for the system share sheet.
-    @State private var gpxExportURL: URL?
     @State private var showingGPXImporter = false
     @State private var gpxImportFailed = false
 
@@ -52,8 +50,12 @@ struct ShareRideView: View {
                             Label("Share via…", systemImage: "square.and.arrow.up")
                         }
                     }
-                    if let gpxExportURL {
-                        ShareLink(item: gpxExportURL) {
+                    if viewModel.canShareRoute {
+                        Button {
+                            if let url = viewModel.makeGPXFileURL() {
+                                GPXSharePresenter.present(fileURL: url)
+                            }
+                        } label: {
                             Label("Export GPX", systemImage: "doc.badge.arrow.up")
                         }
                     }
@@ -109,11 +111,6 @@ struct ShareRideView: View {
                     addAdHocRider(name: name, phone: phone)
                 }
             )
-            .onAppear {
-                if gpxExportURL == nil, viewModel.canShareRoute {
-                    gpxExportURL = viewModel.makeGPXFileURL()
-                }
-            }
             .fileImporter(
                 isPresented: $showingGPXImporter,
                 allowedContentTypes: Self.gpxContentTypes,
