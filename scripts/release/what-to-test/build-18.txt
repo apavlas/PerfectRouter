@@ -1,0 +1,10 @@
+Feedback form: https://forms.clickup.com/90141766704/f/2kydwd1g-534/8GGHGJJ649B6SOLFL6
+
+Build 18 adds road picking, Ask PerfectRouter, and a real GPX file from Export GPX.
+
+1. Road picking: Plan a ride, then long-press a road near your route to add one via. A "+mi · +min" line with Undo should appear just below the Gas, Food, Coffee and Scenic buttons, not on top of them. While it's up, tap Food; it should still work. The line should go away by itself after about 8 seconds.
+2. Undo and Remove: Tap Undo right after a pick and the ride should go back to exactly what it was. Or tap the via pin and choose Remove. Either way, the fuel stops should replan and every gap should stay inside your tank range.
+3. Ask PerfectRouter: Tap Ask PerfectRouter in Plan Ride and ask about your ride, like "Where's my next gas?" or "Will it rain?". Answers should match the ride on screen.
+4. Export GPX: Open Share Ride (share button), tap Export GPX, and send it by AirDrop or Mail. A real .gpx file named PerfectRouter-date-time should arrive, not a line of text. Please try it on iPad too.
+
+Tell us go or no-go, and anything that felt wrong.
