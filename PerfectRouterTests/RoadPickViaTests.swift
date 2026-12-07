@@ -21,8 +21,8 @@ final class RoadPickViaTests: XCTestCase {
 
     // MARK: - Flag
 
-    func testFlagOffLeavesTheLongPressAsDropStart() {
-        XCTAssertFalse(FeatureFlags.roadPickVia)
+    func testFlagIsOnAndTheLongPressPicksARoadOnlyOnceARouteIsShowing() {
+        XCTAssertTrue(FeatureFlags.roadPickVia)
         XCTAssertEqual(RoadPick.maxVias, 1)
         XCTAssertEqual(MapLongPress.action(roadPickEnabled: false, hasRoute: false), .dropStart)
         XCTAssertEqual(MapLongPress.action(roadPickEnabled: false, hasRoute: true), .dropStart)
@@ -151,6 +151,40 @@ final class RoadPickViaTests: XCTestCase {
             updated: updated,
             via: via,
             viaOffRouteMeters: 7_000
+        ))
+    }
+
+    /// The live OKC to Amarillo press: 7.2 km off the old line, reached
+    /// out one road and back another, with a 500 m stub up to the pressed
+    /// point ridden both ways. The stub is under 1 km, but it is not the
+    /// whole excursion, so this is a detour, not a snap glitch.
+    func testAShortStubAtTheEndOfALoopFarOffTheRouteIsAccepted() {
+        let leave = east(5_000)
+        let junction = north(of: east(7_000), 6_700)
+        let via = north(of: junction, 500)
+        let rejoin = east(15_000)
+        let previous = [east(0), east(20_000)]
+        let updated = [east(0), leave, junction, via, junction, rejoin, east(20_000)]
+        XCTAssertFalse(RoadPick.rejects(
+            previous: previous,
+            updated: updated,
+            via: via,
+            viaOffRouteMeters: 7_200
+        ))
+    }
+
+    /// The same 500 m stub when it starts on the old line is the whole
+    /// excursion: out to the via and straight back. Still rejected.
+    func testAShortStubThatStartsOnTheRouteIsStillRejected() {
+        let leave = east(5_000)
+        let via = north(of: leave, 500)
+        let previous = [east(0), east(20_000)]
+        let updated = [east(0), leave, via, leave, east(20_000)]
+        XCTAssertTrue(RoadPick.rejects(
+            previous: previous,
+            updated: updated,
+            via: via,
+            viaOffRouteMeters: 500
         ))
     }
 
@@ -459,6 +493,7 @@ final class RoadPickUndoTests: XCTestCase {
         let directions = ScriptedRoadDirections()
         let viewModel = RoutePlannerViewModel(stopSearch: EmptyCorridorSearch(), directions: directions)
         viewModel.roadPickEnabledOverride = true
+        viewModel.roadPickToastClock = RoadPickToastTestClock.never
         let start = CLLocationCoordinate2D(latitude: 0, longitude: 0)
         let end = RoadPick.offset(start, northMeters: 0, eastMeters: 5_000)
         let mid = RoadPick.offset(start, northMeters: 0, eastMeters: 2_500)
@@ -498,6 +533,41 @@ final class RoadPickUndoTests: XCTestCase {
 
         XCTAssertFalse(viewModel.waypoints.contains(where: \.isRoadPickVia))
         XCTAssertTrue(directions.probeWasCancelled)
+    }
+
+    /// The Undo toast sits in its own row under the chips, so it no longer
+    /// covers Food, and it still clears itself after 8 s. Its Undo snapshot
+    /// goes with it.
+    func testUndoToastClearsItselfAfterEightSeconds() async {
+        let clock = RoadPickToastTestClock()
+        let directions = ScriptedRoadDirections()
+        let viewModel = RoutePlannerViewModel(stopSearch: EmptyCorridorSearch(), directions: directions)
+        viewModel.roadPickEnabledOverride = true
+        viewModel.roadPickToastClock = clock.wait
+        let start = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let end = RoadPick.offset(start, northMeters: 0, eastMeters: 5_000)
+        let mid = RoadPick.offset(start, northMeters: 0, eastMeters: 2_500)
+        directions.nearRoad = [start, end]
+        directions.farRoad = [start, end]
+        viewModel.waypoints = [
+            Waypoint(name: "Start", coordinate: start),
+            Waypoint(name: "End", coordinate: end),
+        ]
+        viewModel.legs = [RoadPickProbeSupport.route(from: start, to: end, seconds: 600)]
+
+        viewModel.commitRoadPickViaForTesting(Waypoint(name: "Via", coordinate: mid), at: 1, offRouteMeters: 0)
+        await viewModel.waitForRouteCalculationForTesting()
+        XCTAssertEqual(viewModel.roadPickToast?.offersUndo, true)
+        await clock.waitUntilAsked()
+        XCTAssertEqual(clock.requested, [RoutePlannerViewModel.roadPickUndoSeconds])
+        XCTAssertEqual(RoutePlannerViewModel.roadPickUndoSeconds, 8)
+
+        clock.fire()
+        await viewModel.waitForRoadPickToastForTesting()
+        XCTAssertNil(viewModel.roadPickToast)
+        // The snapshot left with the toast: Undo now does nothing.
+        viewModel.undoRoadPick()
+        XCTAssertTrue(viewModel.waypoints.contains(where: \.isRoadPickVia))
     }
 
     private static func probeHeld(_ directions: ScriptedRoadDirections, within timeout: Duration) async -> Bool {
@@ -617,5 +687,39 @@ private final class ScriptedRoadDirections: DirectionsProviding {
                 hasHighways: false
             )
         ]
+    }
+}
+
+/// Stands in for the toast's 8 s sleep. `never` holds the toast until the
+/// test is done with it; an instance records the wait and ends it on `fire`.
+@MainActor
+final class RoadPickToastTestClock {
+    static let never: @MainActor (Double) async -> Void = { _ in
+        try? await Task.sleep(for: .seconds(3_600))
+    }
+
+    private(set) var requested: [Double] = []
+    private var pending: CheckedContinuation<Void, Never>?
+    private var askedWaiters: [CheckedContinuation<Void, Never>] = []
+
+    var wait: @MainActor (Double) async -> Void {
+        { [self] seconds in
+            requested.append(seconds)
+            await withCheckedContinuation { continuation in
+                pending = continuation
+                askedWaiters.forEach { $0.resume() }
+                askedWaiters = []
+            }
+        }
+    }
+
+    func waitUntilAsked() async {
+        guard pending == nil else { return }
+        await withCheckedContinuation { askedWaiters.append($0) }
+    }
+
+    func fire() {
+        pending?.resume()
+        pending = nil
     }
 }

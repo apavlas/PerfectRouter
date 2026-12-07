@@ -2176,6 +2176,13 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     static let roadPickUndoSeconds: Double = 8
     static let roadPickNoticeSeconds: Double = 4
 
+    /// Waits out a toast before it clears itself. The app sleeps for real;
+    /// unit tests swap in their own clock so a slow run cannot outlive the
+    /// toast before its assertions read it.
+    var roadPickToastClock: @MainActor (Double) async -> Void = { seconds in
+        try? await Task.sleep(for: .seconds(seconds))
+    }
+
     /// A handful of recommended places of interest along the ride — low-detour
     /// sights spread across the route that make good stops. Recomputed after
     /// each route change by `refreshHighlights()`.
@@ -8014,6 +8021,11 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         scheduleRecalculation()
     }
 
+    /// Unit tests only: waits for the toast's dismiss timer to finish.
+    func waitForRoadPickToastForTesting() async {
+        await roadPickToastTask?.value
+    }
+
     /// Unit tests only: waits for the route task `scheduleRecalculation`
     /// started, including its gas tail.
     func waitForRouteCalculationForTesting() async {
@@ -8251,8 +8263,9 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         roadPickToastTask?.cancel()
         roadPickToast = toast
         let id = toast.id
+        let clock = roadPickToastClock
         roadPickToastTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(seconds))
+            await clock(seconds)
             guard !Task.isCancelled else { return }
             if roadPickToast?.id == id {
                 roadPickToast = nil

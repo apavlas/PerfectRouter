@@ -175,7 +175,6 @@ struct ContentView: View {
             if FeatureFlags.roadPickVia {
                 map(usesSidebar: usesSidebar)
                     .gesture(roadPickGesture(proxy: proxy))
-                    .overlay(alignment: .top) { roadPickToastOverlay }
                     .confirmationDialog(
                         "Via point",
                         isPresented: roadPickRemovalPresented,
@@ -202,25 +201,33 @@ struct ContentView: View {
         )
     }
 
-    @ViewBuilder
-    private var roadPickToastOverlay: some View {
-        if let toast = viewModel.roadPickToast {
-            HStack(spacing: 12) {
-                Text(toast.message)
+    /// The road-pick toast has its own row under the category chips. Over
+    /// the map it sat on Food and Coffee for 8 s after every via, and a
+    /// rider has to be able to tap Food right after picking a road.
+    /// Hidden, the row is one clear point, like the replan banner, so the
+    /// stack keeps a child on the frames it appears and goes.
+    private var roadPickToastRow: some View {
+        let toast = FeatureFlags.roadPickVia ? viewModel.roadPickToast : nil
+        return HStack(spacing: 12) {
+            Text(verbatim: toast?.message ?? "\u{00B7}")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityIdentifier(toast == nil ? "roadPickToastIdle" : AccessibilityID.roadPickToast)
+            if toast?.offersUndo == true {
+                Button("Undo") { viewModel.undoRoadPick() }
                     .font(.subheadline.weight(.semibold))
-                    .accessibilityIdentifier(AccessibilityID.roadPickToast)
-                if toast.offersUndo {
-                    Button("Undo") { viewModel.undoRoadPick() }
-                        .font(.subheadline.weight(.semibold))
-                        .accessibilityIdentifier(AccessibilityID.roadPickUndo)
-                }
+                    .accessibilityIdentifier(AccessibilityID.roadPickUndo)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(.regularMaterial, in: Capsule())
-            .padding(.top, 12)
-            .padding(.horizontal, 16)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: Capsule())
+        .padding(.bottom, toast == nil ? 0 : 8)
+        .padding(.horizontal, toast == nil ? 0 : 16)
+        .opacity(toast == nil ? 0 : 1)
+        .accessibilityHidden(toast == nil)
+        .allowsHitTesting(toast != nil)
+        .frame(maxHeight: toast == nil ? CGFloat(1) : nil)
+        .clipped()
     }
 
     /// Phone and portrait use the original map. The sidebar map adds
@@ -640,6 +647,7 @@ struct ContentView: View {
                 // One point, fully transparent, still has a child.
                 .frame(maxHeight: showsMapReplanBanner ? nil : CGFloat(1))
                 .clipped()
+            roadPickToastRow
         }
         .frame(maxWidth: .infinity)
     }
