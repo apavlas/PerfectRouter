@@ -5,7 +5,7 @@ enum FeatureFlags {
     static let hotelsAlongRoute = true
 
     /// One road-snapped via once a route is on the map (v1: a single point,
-    /// not a traced stretch). Change this line to `true` to turn it on.
+    /// not a traced stretch). On: a long-press on the route's map picks a road.
     /// Off: the map long-press is still the start drop.
-    static let roadPickVia = false
+    static let roadPickVia = true
 }

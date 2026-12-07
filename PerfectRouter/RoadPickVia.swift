@@ -154,10 +154,10 @@ enum RoadPick {
         return RouteGeometry.distanceFromRoute(of: via, alongPolylines: legLines) <= viaOnLegMeters
     }
 
-    /// True when `updated` turns around to reach `via`: it rides some
-    /// stretch near the via both ways, and the previous route did not, or
-    /// the excursion off the previous route is a spur far longer than the
-    /// straight-out detour.
+    /// True when `updated` turns around to reach `via`: it newly rides a
+    /// stretch near the via both ways, that stretch is under 1 km each way,
+    /// and it is the whole way out to the via (the via is no farther off
+    /// `previous` than the doubled stretch).
     static func rejects(
         previous: [CLLocationCoordinate2D],
         updated: [CLLocationCoordinate2D],
@@ -171,8 +171,16 @@ enum RoadPick {
         // `oppositeOverlap` counts both directions, so half is the
         // one-way length of the doubled stretch.
         let addedEachWay = addedReversal / 2
-        return addedEachWay > minimumBacktrackMeters
-            && addedEachWay < shortOutAndBackMeters
+        guard addedEachWay > minimumBacktrackMeters,
+              addedEachWay < shortOutAndBackMeters else { return false }
+        // A snap glitch is the whole excursion: the line rides out to the
+        // via and straight back, so the via is no farther off the old line
+        // than the doubled stretch. A via farther off than that is reached
+        // on new road, and the doubled part is only the stub up to the point
+        // the rider pressed (OKC to Amarillo: 7.2 km off I-40, 0.5 km stub).
+        // That is a detour; the toast shows its cost and offers Undo.
+        let offOldLine = RouteGeometry.distanceFromRoute(of: via, alongPolylines: [previous])
+        return offOldLine <= addedEachWay + viaOnLegMeters
     }
 
     // MARK: - Opposite overlap near the via
