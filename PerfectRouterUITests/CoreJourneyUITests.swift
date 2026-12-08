@@ -2753,4 +2753,29 @@ final class CoreJourneyUITests: XCTestCase {
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
         start.press(forDuration: 0.05, thenDragTo: end)
     }
+
+    /// Screenshot for the last-leg "no fuel needed" line (build 20). UI-test
+    /// tank 400 mi on the 280 mi stub ride: the whole ride is the last leg and
+    /// a full tank covers it with the reserve.
+    func testLastLegNoFuelNeededScreenshot() {
+        let app = launch(extraArguments: ["-RideSummaryProbe", "-RideTankMiles", "400"])
+        search("Test Origin", in: app)
+        search("Test Destination", in: app)
+        expandPlanningSheet(app)
+        let header = revealPlanningRow("gasListHeader", in: app)
+        if header.label.contains("collapsed") {
+            scrollUntilInsidePlanningList(header, in: app)
+            header.tap()
+        }
+        let leg = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'no fuel needed'")).firstMatch
+        var found = leg.waitForExistence(timeout: 5)
+        // The stub ride is three days long; the last-leg line sits below the fold.
+        for _ in 0..<6 where !found {
+            dragPlanningList(in: app, up: true)
+            found = leg.waitForExistence(timeout: 2)
+        }
+        if found { scrollUntilInsidePlanningList(leg, in: app) }
+        snapFoodPair("lastleg_nofuel_\(UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")", app)
+        XCTAssertTrue(found, "No 'no fuel needed' last-leg line.\n\n\(diagnosticTree(app))")
+    }
 }

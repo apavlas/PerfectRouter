@@ -156,6 +156,20 @@ final class LastLegNoFuelTests: XCTestCase {
         XCTAssertEqual(legTitles(viewModel).last, "Last leg · 40 mi to Amarillo · no fuel needed")
     }
 
+    /// The UI-test stub ride: 280 mi, no stops, UI-test tank 400 mi.
+    func testStubRideOnAFourHundredMileTankShowsTheNoFuelLastLeg() {
+        let viewModel = ride(
+            [stop("Test Origin", 0), stop("Test Destination", 280)],
+            pumps: [pump("Pilot Madison", 80), pump("Shell Knoxville", 230)]
+        )
+        viewModel.fuelRangeMeters = 400 * mile
+        XCTAssertEqual(viewModel.lastLegFuel?.needsNoFuel, true)
+        XCTAssertEqual(viewModel.gasListStations.map(\.name).count, 2)
+        XCTAssertEqual(legTitles(viewModel), ["Last leg · 280 mi to Test Destination · no fuel needed"])
+        XCTAssertTrue(listedPumps(viewModel).isEmpty)
+        XCTAssertFalse(viewModel.gasListRows.isEmpty)
+    }
+
     /// A road-pick via only shapes the line; it is not a stop.
     func testRoadPickViaDoesNotStartTheLastLeg() {
         var shape = stop("Via", 85)
