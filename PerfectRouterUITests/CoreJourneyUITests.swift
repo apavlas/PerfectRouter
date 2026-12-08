@@ -2564,7 +2564,7 @@ final class CoreJourneyUITests: XCTestCase {
     func testHoldOnTheMapWithARoutePicksARoad() throws {
         let app = launch()
         planFixedRoute(in: app)
-        collapsePlanningSheet(app)
+        lowerSheetToExposeTheMap(app)
         let spot = roadPickPressPoint(in: app)
 
         spot.press(forDuration: 0.8)
@@ -2587,7 +2587,7 @@ final class CoreJourneyUITests: XCTestCase {
     func testHoldWithSmallDriftStillPicksARoad() throws {
         let app = launch()
         planFixedRoute(in: app)
-        collapsePlanningSheet(app)
+        lowerSheetToExposeTheMap(app)
         let spot = roadPickPressPoint(in: app)
         let drifted = spot.withOffset(CGVector(dx: 6, dy: 4))
 
@@ -2601,7 +2601,7 @@ final class CoreJourneyUITests: XCTestCase {
 
     func testHoldWithNoRouteSaysPlanARouteFirst() throws {
         let app = launch()
-        collapsePlanningSheet(app)
+        lowerSheetToExposeTheMap(app)
         let spot = roadPickPressPoint(in: app)
 
         spot.press(forDuration: 0.8)
@@ -2619,7 +2619,7 @@ final class CoreJourneyUITests: XCTestCase {
         let app = launch(extraArguments: ["-UITestNoRoadNearPress"])
         planFixedRoute(in: app)
         let before = routeGeneration(in: app)
-        collapsePlanningSheet(app)
+        lowerSheetToExposeTheMap(app)
         let spot = roadPickPressPoint(in: app)
 
         spot.press(forDuration: 0.8)
@@ -2639,7 +2639,7 @@ final class CoreJourneyUITests: XCTestCase {
     func testPanAndPinchNeverPickARoadAndStillMoveTheMap() throws {
         let app = launch()
         planFixedRoute(in: app)
-        collapsePlanningSheet(app)
+        lowerSheetToExposeTheMap(app)
         let map = app.maps.firstMatch
         XCTAssertTrue(map.exists, diagnosticTree(app))
         let spot = roadPickPressPoint(in: app)
@@ -2659,6 +2659,18 @@ final class CoreJourneyUITests: XCTestCase {
             identified("roadPickToast", in: app).waitForExistence(timeout: 8),
             "A pan or pinch picked a road.\n\(diagnosticTree(app))"
         )
+    }
+
+    /// Drags the sheet down so the top of the map is clear to press. The
+    /// route list is not needed after the plan; only the map is.
+    private func lowerSheetToExposeTheMap(_ app: XCUIApplication) {
+        let grabber = app.buttons["Sheet Grabber"]
+        XCTAssertTrue(grabber.waitForExistence(timeout: 2), diagnosticTree(app))
+        for _ in 0..<4 {
+            if grabber.frame.minY > app.frame.height * 0.40 { return }
+            dragPlanningGrabber(in: app, toNormalizedY: 0.46)
+        }
+        XCTAssertGreaterThan(grabber.frame.minY, app.frame.height * 0.40, "The sheet did not come down.")
     }
 
     /// A point on the map above the medium sheet and clear of the chip row.
