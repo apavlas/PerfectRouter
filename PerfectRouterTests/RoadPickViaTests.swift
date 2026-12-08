@@ -37,6 +37,7 @@ final class RoadPickViaTests: XCTestCase {
         XCTAssertEqual(MapRoadPickHold.driftPoints, 10)
     }
 
+    @MainActor
     func testAHoldWithNoRouteTellsTheRiderToPlanFirstAndChangesNothing() {
         let viewModel = RoutePlannerViewModel(stopSearch: EmptyCorridorSearch(), directions: ScriptedRoadDirections())
         viewModel.roadPickEnabledOverride = true
@@ -52,6 +53,7 @@ final class RoadPickViaTests: XCTestCase {
         XCTAssertTrue(viewModel.legs.isEmpty)
     }
 
+    @MainActor
     func testAHoldMoreThanFiftyMetersFromAnyRoadSaysNoRoadHereAndKeepsTheRoute() async {
         let directions = ScriptedRoadDirections()
         let viewModel = RoutePlannerViewModel(stopSearch: EmptyCorridorSearch(), directions: directions)
@@ -77,6 +79,7 @@ final class RoadPickViaTests: XCTestCase {
         XCTAssertEqual(viewModel.legs.count, legsBefore)
     }
 
+    @MainActor
     func testAHoldOnAnExistingStopSaysSoInsteadOfStayingSilent() async {
         let directions = ScriptedRoadDirections()
         let viewModel = RoutePlannerViewModel(stopSearch: EmptyCorridorSearch(), directions: directions)
