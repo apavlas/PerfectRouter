@@ -47,6 +47,7 @@ enum AccessibilityID {
 
     static func gasDay(_ day: Int) -> String { "gasDay.\(day)" }
     static func gasLeg(_ leg: Int) -> String { "gasLeg.\(leg)" }
+    static func overnightGasNotice(_ name: String) -> String { "overnightGasNotice.\(name)" }
     static func gasLegShowMore(_ leg: Int) -> String { "gasLegShowMore.\(leg)" }
     /// A gas candidate that is not already a `fuelStop.<name>` row.
     static func gasCandidate(_ name: String) -> String { "gasCandidate.\(name)" }
