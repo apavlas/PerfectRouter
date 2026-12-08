@@ -2695,14 +2695,15 @@ final class CoreJourneyUITests: XCTestCase {
         XCTAssertGreaterThan(grabber.frame.minY, app.frame.height * 0.40, "The sheet did not come down.")
     }
 
-    /// A point on the map above the medium sheet and clear of the chip row.
-    /// On iPad the floating sheet sits to one side, so the point is on the
-    /// other.
+    /// A point on the map above the medium sheet, clear of the chip row and
+    /// of the pins. The stub ride runs straight up the middle of the screen
+    /// with its pins on that line, so the point is off to one side. On iPad
+    /// the floating sheet sits to one side, so the point is on the other.
     private func roadPickPressPoint(in app: XCUIApplication) -> XCUICoordinate {
         let grabber = app.buttons["Sheet Grabber"]
         let sheetOnLeft = grabber.exists && grabber.frame.midX < app.frame.midX
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
-        let dx: CGFloat = isPad ? (sheetOnLeft ? 0.8 : 0.2) : 0.5
+        let dx: CGFloat = isPad ? (sheetOnLeft ? 0.85 : 0.15) : 0.8
         return app.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.3))
     }
 
