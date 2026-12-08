@@ -21,13 +21,81 @@ final class RoadPickViaTests: XCTestCase {
 
     // MARK: - Flag
 
-    func testFlagIsOnAndTheLongPressPicksARoadOnlyOnceARouteIsShowing() {
+    func testFlagIsOnAndTheLongPressPicksARoadOnceARouteIsShowingAndSaysPlanFirstBefore() {
         XCTAssertTrue(FeatureFlags.roadPickVia)
         XCTAssertEqual(RoadPick.maxVias, 1)
         XCTAssertEqual(MapLongPress.action(roadPickEnabled: false, hasRoute: false), .dropStart)
         XCTAssertEqual(MapLongPress.action(roadPickEnabled: false, hasRoute: true), .dropStart)
-        XCTAssertEqual(MapLongPress.action(roadPickEnabled: true, hasRoute: false), .dropStart)
+        XCTAssertEqual(MapLongPress.action(roadPickEnabled: true, hasRoute: false), .planFirst)
         XCTAssertEqual(MapLongPress.action(roadPickEnabled: true, hasRoute: true), .pickRoad)
+    }
+
+    // MARK: - Feedback on every hold
+
+    func testTheHoldIsHalfASecondWithTenPointsOfDrift() {
+        XCTAssertEqual(MapRoadPickHold.seconds, 0.5)
+        XCTAssertEqual(MapRoadPickHold.driftPoints, 10)
+    }
+
+    func testAHoldWithNoRouteTellsTheRiderToPlanFirstAndChangesNothing() {
+        let viewModel = RoutePlannerViewModel(stopSearch: EmptyCorridorSearch(), directions: ScriptedRoadDirections())
+        viewModel.roadPickEnabledOverride = true
+        viewModel.roadPickToastClock = RoadPickToastTestClock.never
+        let start = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        viewModel.waypoints = [Waypoint(name: "Start", coordinate: start)]
+
+        viewModel.noteRoadPickWithoutRoute()
+
+        XCTAssertEqual(viewModel.roadPickToast?.message, "Plan a route first to pick a road.")
+        XCTAssertEqual(viewModel.roadPickToast?.offersUndo, false)
+        XCTAssertEqual(viewModel.waypoints.map(\.name), ["Start"])
+        XCTAssertTrue(viewModel.legs.isEmpty)
+    }
+
+    func testAHoldMoreThanFiftyMetersFromAnyRoadSaysNoRoadHereAndKeepsTheRoute() async {
+        let directions = ScriptedRoadDirections()
+        let viewModel = RoutePlannerViewModel(stopSearch: EmptyCorridorSearch(), directions: directions)
+        viewModel.roadPickEnabledOverride = true
+        viewModel.roadPickToastClock = RoadPickToastTestClock.never
+        let start = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let end = RoadPick.offset(start, northMeters: 0, eastMeters: 5_000)
+        let press = RoadPick.offset(start, northMeters: 300, eastMeters: 2_500)
+        directions.nearRoad = [start, end]
+        viewModel.waypoints = [
+            Waypoint(name: "Start", coordinate: start),
+            Waypoint(name: "End", coordinate: end),
+        ]
+        viewModel.legs = [RoadPickProbeSupport.route(from: start, to: end, seconds: 600)]
+        let legsBefore = viewModel.legs.count
+
+        viewModel.pickRoad(at: press)
+        await viewModel.waitForRoadPickGesture()
+
+        XCTAssertEqual(viewModel.roadPickToast?.message, "No road here.")
+        XCTAssertEqual(viewModel.roadPickToast?.offersUndo, false)
+        XCTAssertEqual(viewModel.waypoints.map(\.name), ["Start", "End"])
+        XCTAssertEqual(viewModel.legs.count, legsBefore)
+    }
+
+    func testAHoldOnAnExistingStopSaysSoInsteadOfStayingSilent() async {
+        let directions = ScriptedRoadDirections()
+        let viewModel = RoutePlannerViewModel(stopSearch: EmptyCorridorSearch(), directions: directions)
+        viewModel.roadPickEnabledOverride = true
+        viewModel.roadPickToastClock = RoadPickToastTestClock.never
+        let start = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let end = RoadPick.offset(start, northMeters: 0, eastMeters: 5_000)
+        directions.nearRoad = [start, end]
+        viewModel.waypoints = [
+            Waypoint(name: "Start", coordinate: start),
+            Waypoint(name: "End", coordinate: end),
+        ]
+        viewModel.legs = [RoadPickProbeSupport.route(from: start, to: end, seconds: 600)]
+
+        viewModel.pickRoad(at: RoadPick.offset(start, northMeters: 5, eastMeters: 10))
+        await viewModel.waitForRoadPickGesture()
+
+        XCTAssertEqual(viewModel.roadPickToast?.message, "Already a stop here.")
+        XCTAssertEqual(viewModel.waypoints.map(\.name), ["Start", "End"])
     }
 
     // MARK: - Snap

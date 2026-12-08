@@ -3,17 +3,20 @@ import Foundation
 
 /// What a long-press on the map does.
 ///
-/// With road-pick off, or before a route exists, it is the start drop.
-/// The flag-off call site keeps that gesture and does not consult this.
+/// With road-pick off, it is the start drop. With it on, a route showing
+/// means pick a road; no route means tell the rider to plan first, and the
+/// route stays as it was. The flag-off call site keeps the start-drop gesture
+/// and does not consult this.
 enum MapLongPress {
     enum Action: Equatable {
         case dropStart
         case pickRoad
+        case planFirst
     }
 
     static func action(roadPickEnabled: Bool, hasRoute: Bool) -> Action {
-        if roadPickEnabled, hasRoute { return .pickRoad }
-        return .dropStart
+        guard roadPickEnabled else { return .dropStart }
+        return hasRoute ? .pickRoad : .planFirst
     }
 }
 

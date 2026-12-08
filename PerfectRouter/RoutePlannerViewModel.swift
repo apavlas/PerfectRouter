@@ -2171,7 +2171,9 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     var roadPickEnabledOverride: Bool?
     private var roadPickEnabled: Bool { roadPickEnabledOverride ?? FeatureFlags.roadPickVia }
 
-    static let roadPickMissCopy = "Long-press on a road"
+    static let roadPickMissCopy = "No road here."
+    static let roadPickNoRouteCopy = "Plan a route first to pick a road."
+    static let roadPickAlreadyCopy = "Already a stop here."
     static let roadPickDetourCopy = "Can't route through there cleanly"
     static let roadPickUndoSeconds: Double = 8
     static let roadPickNoticeSeconds: Double = 4
@@ -7951,6 +7953,12 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         roadPickGestureTask = Task { await self.performRoadPick(at: press, token: token) }
     }
 
+    /// A hold with no route showing. Nothing changes except the toast.
+    func noteRoadPickWithoutRoute() {
+        guard roadPickEnabled else { return }
+        showRoadPickNotice(Self.roadPickNoRouteCopy)
+    }
+
     /// Waits for the snap started by `pickRoad`. Unit tests use this so a
     /// late probe cannot still be running when the assertion reads the route.
     func waitForRoadPickGesture() async {
@@ -7974,10 +7982,12 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         if waypoints.contains(where: {
             !$0.isRoadPickVia && RoadPick.meters($0.coordinate, snap) < RoadPick.duplicateMeters
         }) {
+            showRoadPickMiss(Self.roadPickAlreadyCopy)
             return
         }
         if let existing = waypoints.first(where: \.isRoadPickVia),
            RoadPick.meters(existing.coordinate, snap) < RoadPick.duplicateMeters {
+            showRoadPickMiss(Self.roadPickAlreadyCopy)
             return
         }
         let riders = waypoints.filter { !$0.isRoadPickVia }
@@ -8240,9 +8250,9 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
 
     /// A miss leaves an Undo toast alone. Covering it would hide the only
     /// control that puts the previous fuel stops back.
-    private func showRoadPickMiss() {
+    private func showRoadPickMiss(_ copy: String = RoutePlannerViewModel.roadPickMissCopy) {
         guard roadPickToast?.offersUndo != true else { return }
-        showRoadPickNotice(Self.roadPickMissCopy)
+        showRoadPickNotice(copy)
     }
 
     private func showRoadPickNotice(_ message: String) {

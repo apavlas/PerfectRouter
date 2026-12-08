@@ -2599,6 +2599,22 @@ final class CoreJourneyUITests: XCTestCase {
         )
     }
 
+    /// A hold that drifts a few points picks the road and leaves the map
+    /// where it was. The stub replan takes 3 s, so the map is read before
+    /// any refit.
+    func testHoldWithSmallDriftDoesNotSlideTheMap() throws {
+        let app = launch()
+        planFixedRoute(in: app)
+        lowerSheetToExposeTheMap(app)
+        let map = app.maps.firstMatch
+        let spot = roadPickPressPoint(in: app)
+        let before = map.screenshot().pngRepresentation
+
+        spot.press(forDuration: 0.3, thenDragTo: spot.withOffset(CGVector(dx: 6, dy: 4)), withVelocity: .slow, thenHoldForDuration: 0.7)
+
+        XCTAssertEqual(before, map.screenshot().pngRepresentation, "The map slid during a hold.")
+    }
+
     func testHoldWithNoRouteSaysPlanARouteFirst() throws {
         let app = launch()
         lowerSheetToExposeTheMap(app)
@@ -2650,6 +2666,8 @@ final class CoreJourneyUITests: XCTestCase {
         let panned = map.screenshot().pngRepresentation
         XCTAssertNotEqual(start, panned, "A one-finger drag did not move the map.")
 
+        // The pinch centers on the map element, which the medium sheet covers.
+        dragPlanningGrabber(in: app, toNormalizedY: 0.92)
         map.pinch(withScale: 2.0, velocity: 1.5)
         RunLoop.current.run(until: Date().addingTimeInterval(0.8))
         XCTAssertNotEqual(panned, map.screenshot().pngRepresentation, "A pinch did not zoom the map.")

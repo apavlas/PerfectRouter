@@ -174,7 +174,11 @@ struct ContentView: View {
         MapReader { proxy in
             if FeatureFlags.roadPickVia {
                 map(usesSidebar: usesSidebar)
-                    .gesture(roadPickGesture(proxy: proxy))
+                    .overlay {
+                        MapRoadPickPress { coordinate in roadPickHeld(at: coordinate) }
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                     .confirmationDialog(
                         "Via point",
                         isPresented: roadPickRemovalPresented,
@@ -1167,22 +1171,18 @@ struct ContentView: View {
         ))
     }
 
-    /// Long-press once a route is up. On the road, within about 50 m, that
-    /// becomes the single via. Off the road, the rider is told to press a
-    /// road. Before a route exists, this is still the start drop.
-    private func roadPickGesture(proxy: MapProxy) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.5)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
-            .onEnded { value in
-                guard case let .second(true, drag?) = value,
-                      let coordinate = proxy.convert(drag.location, from: .local) else { return }
-                switch MapLongPress.action(roadPickEnabled: true, hasRoute: !viewModel.legs.isEmpty) {
-                case .pickRoad:
-                    viewModel.pickRoad(at: coordinate)
-                case .dropStart:
-                    dropStart(at: coordinate)
-                }
-            }
+    /// The hold has been reached at `coordinate`. With a route up, a road
+    /// within about 50 m becomes the single via. Without one, the rider is
+    /// told to plan first. Both say something, so a press is never silent.
+    private func roadPickHeld(at coordinate: CLLocationCoordinate2D) {
+        switch MapLongPress.action(roadPickEnabled: true, hasRoute: !viewModel.legs.isEmpty) {
+        case .pickRoad:
+            viewModel.pickRoad(at: coordinate)
+        case .planFirst:
+            viewModel.noteRoadPickWithoutRoute()
+        case .dropStart:
+            dropStart(at: coordinate)
+        }
     }
 
     /// A long press on the map drops a start point at the pressed location.
