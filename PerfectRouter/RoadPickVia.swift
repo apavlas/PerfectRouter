@@ -3,17 +3,24 @@ import Foundation
 
 /// What a long-press on the map does.
 ///
-/// With road-pick off, or before a route exists, it is the start drop.
-/// The flag-off call site keeps that gesture and does not consult this.
+/// With road-pick off, it is always the start drop. With it on:
+/// - a route showing: pick a road;
+/// - no waypoints at all: still the start drop, because a rider on an empty
+///   map is pressing to start a plan, and the empty-state copy says so;
+/// - at least one waypoint but no route yet: say "Plan a route first to pick
+///   a road." and change nothing.
+/// The flag-off call site keeps the start-drop gesture and does not consult this.
 enum MapLongPress {
     enum Action: Equatable {
         case dropStart
         case pickRoad
+        case planFirst
     }
 
-    static func action(roadPickEnabled: Bool, hasRoute: Bool) -> Action {
-        if roadPickEnabled, hasRoute { return .pickRoad }
-        return .dropStart
+    static func action(roadPickEnabled: Bool, hasRoute: Bool, hasWaypoints: Bool) -> Action {
+        guard roadPickEnabled else { return .dropStart }
+        if hasRoute { return .pickRoad }
+        return hasWaypoints ? .planFirst : .dropStart
     }
 }
 

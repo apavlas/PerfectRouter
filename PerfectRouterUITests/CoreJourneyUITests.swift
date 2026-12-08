@@ -785,9 +785,9 @@ final class CoreJourneyUITests: XCTestCase {
 
     // MARK: - Launch and search
 
-    private func launch() -> XCUIApplication {
+    private func launch(extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = [stubArgument]
+        app.launchArguments = [stubArgument] + extraArguments
         addUIInterruptionMonitor(withDescription: "System alert") { alert in
             let allow = alert.buttons["Allow While Using App"]
             if allow.exists {
@@ -2554,6 +2554,193 @@ final class CoreJourneyUITests: XCTestCase {
         }
         XCTFail("The sheet grabber was not on screen\n\(diagnosticTree(app))")
         return 0
+    }
+
+    // MARK: - Long-press road pick
+
+    /// A real press-and-hold on the map with a route showing must pick a road.
+    /// The pick replans through the stub (3 s per request), then the toast
+    /// reports the extra distance and offers Undo.
+    func testHoldOnTheMapWithARoutePicksARoad() throws {
+        let app = launch()
+        planFixedRoute(in: app)
+        lowerSheetToExposeTheMap(app)
+        let spot = roadPickPressPoint(in: app)
+
+        spot.press(forDuration: 0.8)
+
+        let toast = identified("roadPickToast", in: app)
+        XCTAssertTrue(
+            toast.waitForExistence(timeout: 30),
+            "Holding the map for 0.8 s did nothing.\n\(diagnosticTree(app))"
+        )
+        attachScreenshot("Road pick toast after hold", of: app)
+        XCTAssertNotEqual(toast.label, "Plan a route first to pick a road.")
+        XCTAssertNotEqual(toast.label, "No road here.")
+        XCTAssertTrue(
+            identified("roadPickUndo", in: app).waitForExistence(timeout: 5),
+            "The pick had no Undo.\n\(diagnosticTree(app))"
+        )
+    }
+
+    /// A thumb that drifts a few points during the hold still counts.
+    func testHoldWithSmallDriftStillPicksARoad() throws {
+        let app = launch()
+        planFixedRoute(in: app)
+        lowerSheetToExposeTheMap(app)
+        let spot = roadPickPressPoint(in: app)
+        let drifted = spot.withOffset(CGVector(dx: 6, dy: 4))
+
+        spot.press(forDuration: 0.3, thenDragTo: drifted, withVelocity: .slow, thenHoldForDuration: 0.7)
+
+        XCTAssertTrue(
+            identified("roadPickToast", in: app).waitForExistence(timeout: 30),
+            "A hold with 7 pt of drift did nothing.\n\(diagnosticTree(app))"
+        )
+    }
+
+    /// A hold that drifts a few points picks the road and leaves the map
+    /// where it was. The stub replan takes 3 s, so the map is read before
+    /// any refit.
+    func testHoldWithSmallDriftDoesNotSlideTheMap() throws {
+        let app = launch()
+        planFixedRoute(in: app)
+        lowerSheetToExposeTheMap(app)
+        let map = app.maps.firstMatch
+        let spot = roadPickPressPoint(in: app)
+        // Let the sheet and the fit settle so the first frame is the resting map.
+        RunLoop.current.run(until: Date().addingTimeInterval(2.5))
+        attachScreenshot("Map before hold", of: app)
+        let before = map.screenshot().pngRepresentation
+
+        spot.press(forDuration: 0.3, thenDragTo: spot.withOffset(CGVector(dx: 6, dy: 4)), withVelocity: .slow, thenHoldForDuration: 0.7)
+
+        attachScreenshot("Map after hold", of: app)
+        // A slid map changes the picture by tens of KB. A few bytes is the
+        // clock or a spinner redrawing.
+        let after = map.screenshot().pngRepresentation
+        XCTAssertLessThan(
+            abs(before.count - after.count),
+            before.count / 100,
+            "The map slid during a hold (\(before.count) vs \(after.count) bytes)."
+        )
+    }
+
+    /// An empty plan: the hold still sets the start, as the empty-state copy
+    /// promises. No "Plan a route first" toast.
+    func testHoldOnAnEmptyPlanDropsTheStart() throws {
+        let app = launch()
+        lowerSheetToExposeTheMap(app)
+        let spot = roadPickPressPoint(in: app)
+
+        spot.press(forDuration: 0.8)
+
+        // The start is named by reverse geocoding (best effort), so look for
+        // any route row rather than a fixed name.
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'waypoint.'"))
+            .firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 25), "The hold on an empty plan set no start.\n\(diagnosticTree(app))")
+        attachScreenshot("Start dropped on empty plan", of: app)
+        XCTAssertFalse(identified("roadPickToast", in: app).exists, "The empty-plan hold showed a road-pick toast.")
+    }
+
+    /// One waypoint but no route yet: the hold says plan first and adds
+    /// nothing. The start came from a hold on the empty plan.
+    func testHoldWithAWaypointButNoRouteSaysPlanARouteFirst() throws {
+        let app = launch()
+        lowerSheetToExposeTheMap(app)
+        let spot = roadPickPressPoint(in: app)
+        let rows = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'waypoint.'"))
+
+        spot.press(forDuration: 0.8)
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 25), "No start from the first hold.\n\(diagnosticTree(app))")
+        let countBefore = rows.count
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+
+        spot.press(forDuration: 0.8)
+
+        let toast = identified("roadPickToast", in: app)
+        XCTAssertTrue(
+            toast.waitForExistence(timeout: 5),
+            "A hold with a waypoint but no route said nothing.\n\(diagnosticTree(app))"
+        )
+        XCTAssertEqual(toast.label, "Plan a route first to pick a road.")
+        attachScreenshot("Plan a route first toast", of: app)
+        XCTAssertEqual(rows.count, countBefore, "The hold added a waypoint.")
+    }
+
+    func testHoldFarFromAnyRoadSaysNoRoadHereAndKeepsTheRoute() throws {
+        let app = launch(extraArguments: ["-UITestNoRoadNearPress"])
+        planFixedRoute(in: app)
+        let before = routeGeneration(in: app)
+        lowerSheetToExposeTheMap(app)
+        let spot = roadPickPressPoint(in: app)
+
+        spot.press(forDuration: 0.8)
+
+        let toast = identified("roadPickToast", in: app)
+        XCTAssertTrue(
+            toast.waitForExistence(timeout: 15),
+            "A hold away from any road said nothing.\n\(diagnosticTree(app))"
+        )
+        XCTAssertEqual(toast.label, "No road here.")
+        attachScreenshot("No road here toast", of: app)
+        expandPlanningSheet(app)
+        XCTAssertEqual(routeGeneration(in: app), before, "A press with no road replanned the route.")
+    }
+
+    /// Panning and pinching the map never drop a via, and still move the map.
+    func testPanAndPinchNeverPickARoadAndStillMoveTheMap() throws {
+        let app = launch()
+        planFixedRoute(in: app)
+        lowerSheetToExposeTheMap(app)
+        let map = app.maps.firstMatch
+        XCTAssertTrue(map.exists, diagnosticTree(app))
+        let spot = roadPickPressPoint(in: app)
+        let start = map.screenshot().pngRepresentation
+
+        spot.press(forDuration: 0.05, thenDragTo: spot.withOffset(CGVector(dx: 0, dy: 120)))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        let panned = map.screenshot().pngRepresentation
+        XCTAssertNotEqual(start, panned, "A one-finger drag did not move the map.")
+
+        // The pinch centers on the map element, which the medium sheet covers.
+        dragPlanningGrabber(in: app, toNormalizedY: 0.92)
+        map.pinch(withScale: 2.0, velocity: 1.5)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        XCTAssertNotEqual(panned, map.screenshot().pngRepresentation, "A pinch did not zoom the map.")
+        map.pinch(withScale: 0.5, velocity: -1.5)
+
+        XCTAssertFalse(
+            identified("roadPickToast", in: app).waitForExistence(timeout: 8),
+            "A pan or pinch picked a road.\n\(diagnosticTree(app))"
+        )
+    }
+
+    /// Drags the sheet down so the top of the map is clear to press. The
+    /// route list is not needed after the plan; only the map is.
+    private func lowerSheetToExposeTheMap(_ app: XCUIApplication) {
+        let grabber = app.buttons["Sheet Grabber"]
+        XCTAssertTrue(grabber.waitForExistence(timeout: 2), diagnosticTree(app))
+        for _ in 0..<4 {
+            if grabber.frame.minY > app.frame.height * 0.40 { return }
+            dragPlanningGrabber(in: app, toNormalizedY: 0.46)
+        }
+        XCTAssertGreaterThan(grabber.frame.minY, app.frame.height * 0.40, "The sheet did not come down.")
+    }
+
+    /// A point on the map above the medium sheet, clear of the chip row and
+    /// of the pins. The stub ride runs straight up the middle of the screen
+    /// with its pins on that line, so the point is off to one side. On iPad
+    /// the floating sheet sits to one side, so the point is on the other.
+    private func roadPickPressPoint(in app: XCUIApplication) -> XCUICoordinate {
+        let grabber = app.buttons["Sheet Grabber"]
+        let sheetOnLeft = grabber.exists && grabber.frame.midX < app.frame.midX
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let dx: CGFloat = isPad ? (sheetOnLeft ? 0.85 : 0.15) : 0.8
+        return app.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.3))
     }
 
     private func dragPlanningSheetDown(_ app: XCUIApplication) {
