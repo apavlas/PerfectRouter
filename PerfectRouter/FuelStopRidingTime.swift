@@ -285,11 +285,17 @@ enum FuelStopRidingTime {
     /// from the previous fill and the mile mark from the start:
     /// "86 mi (166 mi from start) · 2h 30m riding (1h 15m since last)".
     /// The riding clock is unchanged.
+    ///
+    /// `fuelResetMeters` is the last Overnight that filled the tank. The
+    /// hop never starts later than a fill, so an Overnight without a named
+    /// fill-up (`dayStartMeters` only) leaves it measured from the last
+    /// real fill. Nil keeps the day start as the hop's start.
     static func fuelRowCaption(
         distanceMeters: CLLocationDistance,
         anchors: [CLLocationDistance],
         legs: [Leg],
         dayStartMeters: CLLocationDistance = 0,
+        fuelResetMeters: CLLocationDistance? = nil,
         usesMetric: Bool = AppSettings.usesMetricUnits
     ) -> String {
         let base = caption(
@@ -303,7 +309,7 @@ enum FuelStopRidingTime {
         let origin = dayStartMeters.isFinite ? max(0, dayStartMeters) : 0
         let previous = previousFill(before: distance, anchors: anchors) ?? 0
         let miles = legDistanceText(
-            fromMeters: max(previous, origin),
+            fromMeters: max(previous, fuelResetMeters.map { $0.isFinite ? max(0, $0) : 0 } ?? origin),
             toMeters: distance,
             usesMetric: usesMetric
         )

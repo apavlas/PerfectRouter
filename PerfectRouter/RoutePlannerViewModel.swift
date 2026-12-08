@@ -1093,9 +1093,12 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
 
     /// Polyline length from the origin to each overnight stop. Matches the
     /// riding-time legs, so the next morning starts where the caption does.
-    private func overnightDistancesAlongRoute() -> [CLLocationDistance] {
+    ///
+    /// `fillUpsOnly` keeps just the Overnights that reset the tank
+    /// (`overnightIsFillUp`): the ones fuel math may treat as a fresh start.
+    private func overnightDistancesAlongRoute(fillUpsOnly: Bool = false) -> [CLLocationDistance] {
         waypoints.enumerated().compactMap { index, waypoint in
-            guard waypoint.isOvernight else { return nil }
+            guard waypoint.isOvernight, !fillUpsOnly || overnightIsFillUp(at: index) else { return nil }
             if cachedDriveLegs.count + 1 == waypoints.count {
                 return cachedDriveLegs.prefix(index).reduce(0) { $0 + max(0, $1.distanceMeters) }
             }
@@ -1492,7 +1495,11 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             distanceMeters: distance,
             anchors: fuelRidingAnchorDistances(including: distance),
             legs: driveLegTimings(),
-            dayStartMeters: dayStartMeters(for: distance)
+            dayStartMeters: dayStartMeters(for: distance),
+            fuelResetMeters: HotelAlongRoute.dayStartDistance(
+                for: distance,
+                overnightDistances: overnightDistancesAlongRoute(fillUpsOnly: true)
+            )
         )
     }
 
@@ -2028,21 +2035,16 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     /// route start when there is none.
     ///
     /// Fuel on board at that start: a full tank when the start is a Fill
-    /// (the route start, an applied gas stop, or an Overnight with gas
-    /// within 5 mi, #61). Otherwise the tank minus the miles ridden since
-    /// the last Fill.
+    /// (the route start, an applied gas stop, or an Overnight with a named
+    /// fill-up, `isTankFill(at:)`). Otherwise the tank minus the miles
+    /// ridden since the last Fill.
     var lastLegFuel: LastLegFuel? {
         guard waypoints.count >= 2, cachedDriveLegs.count + 1 == waypoints.count else { return nil }
         let destination = waypoints.count - 1
         let end = waypointDistance(at: destination)
         var stops: [(distance: CLLocationDistance, isFill: Bool)] = []
         for index in 0..<destination where !waypoints[index].isRoadPickVia {
-            // An Overnight counts as a full tank only when its row names
-            // the nearby station (`overnightFillUpNotice`), so the last-leg
-            // line rests on a fill-up the rider can see.
-            let isFill = index == 0
-                || waypoints[index].isGasFill
-                || overnightFillUpNotice(at: index) != nil
+            let isFill = index == 0 || isTankFill(at: index)
             stops.append((waypointDistance(at: index), isFill))
         }
         guard let start = stops.last else { return nil }
@@ -2874,7 +2876,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
                     longitude: waypoint.coordinate.longitude,
                     isGasFill: waypoint.isGasFill,
                     isOvernight: waypoint.isOvernight,
-                    overnightHasGas: overnightHasGas(at: index),
+                    overnightHasGas: overnightIsFillUp(at: index),
                     key: Self.coordinateKey(waypoint.coordinate)
                 )
             },
@@ -3148,11 +3150,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
               cachedDriveLegs.count + 1 == waypoints.count,
               waypoints[index].isGasFill else { return nil }
         var next = waypoints.count - 1
-        for later in (index + 1)..<waypoints.count where Self.isTankFill(
-            isGasFill: waypoints[later].isGasFill,
-            isOvernight: waypoints[later].isOvernight,
-            overnightHasGas: overnightHasGas(at: later)
-        ) {
+        for later in (index + 1)..<waypoints.count where isTankFill(at: later) {
             next = later
             break
         }
@@ -3589,11 +3587,25 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         )
     }
 
-    /// A gas stop, or an overnight hotel with gas close by on the route
-    /// (GLOSSARY.md: Fill, #61). Without gas near the hotel, fuel carries
-    /// over from the previous Fill.
+    /// A gas stop, or an Overnight with a named fill-up (GLOSSARY.md: Fill,
+    /// #61, build 20). Without one, fuel carries over from the previous Fill.
+    /// `overnightHasGas` is `overnightIsFillUp(at:)`.
     nonisolated static func isTankFill(isGasFill: Bool, isOvernight: Bool, overnightHasGas: Bool) -> Bool {
         isGasFill || (isOvernight && overnightHasGas)
+    }
+
+    /// The one rule behind every fuel number (build 20, Ralph): the tank is
+    /// full only after a named fill-up, otherwise it is the leftover fuel
+    /// from the last Fill. Tight-leg warnings, fuel rows, suggested stops,
+    /// Select recommended and the last-leg line all ask this.
+    func isTankFill(at index: Int) -> Bool {
+        guard waypoints.indices.contains(index) else { return false }
+        let waypoint = waypoints[index]
+        return Self.isTankFill(
+            isGasFill: waypoint.isGasFill,
+            isOvernight: waypoint.isOvernight,
+            overnightHasGas: overnightIsFillUp(at: index)
+        )
     }
 
     /// An Overnight is a Fill only when a gas station is within this far
@@ -3619,19 +3631,10 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    /// Real pumps found along the route, for the Overnight check.
-    private var overnightCheckPumps: [(distance: CLLocationDistance, detour: CLLocationDistance)] {
-        let highlights = rideHighlights
-        return gasStations
-            .filter { FuelPumpCheck.isFuelPump($0, highlights: highlights) }
-            .map { (distance: $0.distanceAlongRoute, detour: $0.detourMeters) }
-    }
-
-    /// Whether the waypoint at `index` is an Overnight with gas close by.
-    /// False for every other waypoint.
-    func overnightHasGas(at index: Int) -> Bool {
-        guard waypoints.indices.contains(index), waypoints[index].isOvernight else { return false }
-        return Self.overnightHasGas(overnightMeters: waypointDistance(at: index), pumps: overnightCheckPumps)
+    /// Whether the waypoint at `index` is an Overnight with a named fill-up
+    /// station. False for every other waypoint.
+    func overnightIsFillUp(at index: Int) -> Bool {
+        overnightFillUpPump(at: index) != nil
     }
 
     /// "No gas near this hotel" on an Overnight once the gas search near it
@@ -3646,17 +3649,25 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         if unsearchedFuelDistances.contains(where: { abs($0 - distance) <= Self.fuelSearchCoverStepMeters }) {
             return nil
         }
-        return overnightHasGas(at: index) ? nil : Self.noGasNearHotelNotice
+        return overnightIsFillUp(at: index) ? nil : Self.noGasNearHotelNotice
     }
 
     /// Ralph (build 20): the station an Overnight's row names as its
     /// fill-up. Same pumps as the #61 Fill check (on the route, within 5 mi
-    /// along it, search finished); the closest one to the hotel wins.
+    /// along it); the closest one to the hotel wins. Nil until the gas
+    /// search is done, so the row never names a pump half-found.
     func overnightFillUpStation(at index: Int) -> (station: SuggestedStop, metersFromHotel: CLLocationDistance)? {
+        guard cachedDriveLegs.count + 1 == waypoints.count, !isSearchingGas else { return nil }
+        return overnightFillUpPump(at: index)
+    }
+
+    /// The pump behind `overnightIsFillUp` and the row's "Fill up" line.
+    /// Search progress does not gate it: the fuel plan runs inside the search
+    /// and must see the pumps it has found. A sample near the hotel that
+    /// failed is unknown, so nothing is named.
+    private func overnightFillUpPump(at index: Int) -> (station: SuggestedStop, metersFromHotel: CLLocationDistance)? {
         guard waypoints.indices.contains(index), index > 0, index < waypoints.count - 1,
-              waypoints[index].isOvernight,
-              cachedDriveLegs.count + 1 == waypoints.count,
-              !isSearchingGas else { return nil }
+              waypoints[index].isOvernight else { return nil }
         let hotel = waypoints[index]
         let overnightMeters = waypointDistance(at: index)
         if unsearchedFuelDistances.contains(where: { abs($0 - overnightMeters) <= Self.fuelSearchCoverStepMeters }) {
@@ -5180,6 +5191,10 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             guard waypoint.isOvernight else { return nil }
             return distances[waypoint.id] ?? 0
         }
+        let fillUpOvernightDistances = input.waypoints.compactMap { waypoint -> CLLocationDistance? in
+            guard waypoint.isOvernight, waypoint.overnightHasGas else { return nil }
+            return distances[waypoint.id] ?? 0
+        }
         let labels = Self.fuelLabels(
             for: labelIDs,
             rows: rows,
@@ -5190,6 +5205,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             checkedIDs: Set(kept),
             usesMetric: input.usesMetric,
             overnightDistances: overnightDistances,
+            fillUpOvernightDistances: fillUpOvernightDistances,
             totalDistance: input.totalDistance,
             tank: input.tank
         )
@@ -5225,6 +5241,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         checkedIDs: Set<UUID>,
         usesMetric: Bool,
         overnightDistances: [CLLocationDistance],
+        fillUpOvernightDistances: [CLLocationDistance],
         totalDistance: CLLocationDistance = 0,
         tank: CLLocationDistance = 0
     ) -> FuelRowLabelSet {
@@ -5255,6 +5272,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             checkedIDs: checkedIDs,
             usesMetric: usesMetric,
             overnightDistances: overnightDistances,
+            fillUpOvernightDistances: fillUpOvernightDistances,
             totalDistance: totalDistance,
             tank: tank
         )
@@ -5580,6 +5598,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             checkedIDs: checked,
             usesMetric: AppSettings.usesMetricUnits,
             overnightDistances: overnightDistancesAlongRoute(),
+            fillUpOvernightDistances: overnightDistancesAlongRoute(fillUpsOnly: true),
             totalDistance: totalDistanceMeters,
             tank: fuelRangeMeters
         )
@@ -5596,11 +5615,14 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         checkedIDs: Set<UUID>,
         usesMetric: Bool,
         overnightDistances: [CLLocationDistance] = [],
+        fillUpOvernightDistances: [CLLocationDistance] = [],
         totalDistance: CLLocationDistance = 0,
         tank: CLLocationDistance = 0
     ) -> FuelRowLabelSet {
         var set = FuelRowLabelSet()
-        let legMarks = anchors + overnightDistances
+        // `overnightDistances` set the riding clock's day start. Only an
+        // Overnight with a named fill-up ends a fuel leg or restarts its miles.
+        let legMarks = anchors + fillUpOvernightDistances
         func store(_ label: FuelRowLabel, id: UUID, key: String) {
             set.byID[id] = label
             if !key.isEmpty {
@@ -5616,6 +5638,10 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
                 dayStartMeters: HotelAlongRoute.dayStartDistance(
                     for: stop.distance,
                     overnightDistances: overnightDistances
+                ),
+                fuelResetMeters: HotelAlongRoute.dayStartDistance(
+                    for: stop.distance,
+                    overnightDistances: fillUpOvernightDistances
                 ),
                 usesMetric: usesMetric
             )
@@ -5643,6 +5669,10 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
                 dayStartMeters: HotelAlongRoute.dayStartDistance(
                     for: stop.distance,
                     overnightDistances: overnightDistances
+                ),
+                fuelResetMeters: HotelAlongRoute.dayStartDistance(
+                    for: stop.distance,
+                    overnightDistances: fillUpOvernightDistances
                 ),
                 usesMetric: usesMetric
             )
@@ -5852,8 +5882,10 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     /// travel-side gas stations, e.g. after a fill is added. Cheap when the
     /// tank-interval search has already run — no network.
     ///
-    /// An overnight hotel splits the ride. Each morning starts with a full
-    /// tank, and the pumps that get the rider to that hotel stay on the list.
+    /// An overnight hotel with a named fill-up splits the ride: that morning
+    /// starts with a full tank, and the pumps that get the rider to the hotel
+    /// stay on the list. A hotel without one does not split it; fuel carries
+    /// over and the plan rides straight through.
     func replanFuelStops(pairingFood: Bool = true) {
         guard totalDistanceMeters > fuelRangeMeters else {
             mealWindowCandidateIDs = []
@@ -5867,7 +5899,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             rescheduleHotelsIfEveningsMoved()
             return
         }
-        let overnights = overnightDistancesAlongRoute()
+        let overnights = overnightDistancesAlongRoute(fillUpsOnly: true)
         let clock = fuelPlanningClock()
         let plan: FuelPlan
         if overnights.isEmpty {
@@ -6330,33 +6362,19 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
     }
 
     /// Distances along the current route of rider-added gas waypoints and
-    /// overnight hotels. Each is a full tank, so later recommendations start
-    /// from that point. The values were measured when the waypoints or the
-    /// route changed.
+    /// overnight hotels with a named fill-up. Each is a full tank, so later
+    /// recommendations start from that point. The values were measured when
+    /// the waypoints or the route changed.
     private var gasFillDistances: [CLLocationDistance] {
         guard !legs.isEmpty || plannedCorridor.contains(where: { $0.count > 1 }) else { return [] }
         let cache = distanceAlongRouteCache
         guard cache.generation == routeGeometryGeneration else {
-            return waypoints.enumerated().compactMap { index, waypoint in
-                guard Self.isTankFill(
-                    isGasFill: waypoint.isGasFill,
-                    isOvernight: waypoint.isOvernight,
-                    overnightHasGas: overnightHasGas(at: index)
-                ) else {
-                    return nil
-                }
-                return 0
+            return waypoints.indices.compactMap { index in
+                isTankFill(at: index) ? 0 : nil
             }
         }
         return waypoints.enumerated().compactMap { index, waypoint in
-            guard Self.isTankFill(
-                isGasFill: waypoint.isGasFill,
-                isOvernight: waypoint.isOvernight,
-                overnightHasGas: overnightHasGas(at: index)
-            ) else {
-                return nil
-            }
-            return cache.distances[waypoint.id] ?? 0
+            isTankFill(at: index) ? (cache.distances[waypoint.id] ?? 0) : nil
         }
     }
 

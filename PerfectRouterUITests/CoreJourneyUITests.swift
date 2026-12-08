@@ -2816,4 +2816,52 @@ final class CoreJourneyUITests: XCTestCase {
         XCTAssertTrue(found, "No fill-up line on the Overnight row: \(row.label)\n\n\(diagnosticTree(app))")
         XCTAssertTrue(row.label.contains("from hotel"), row.label)
     }
+
+    /// Screenshot for #112 (Ralph, build 20): a multi-day stub ride (280 mi,
+    /// evenings at 90 and 180) with the evening-1 hotel Quality Inn (mile 90,
+    /// 2 mi east) applied. No stub pump is within 5 mi of it along the route,
+    /// so its row reads "No gas near this hotel". With the named-fill-up rule,
+    /// day 1's Suggested Gas list recommends Pilot Madison (mile 80), before
+    /// the hotel; the old any-hotel-is-a-Fill rule recommended On Route Fuel
+    /// (mile 150), after it. Shot 1: the Overnight row. Shot 2: the Day 1 gas
+    /// list with Pilot Madison.
+    func testOvernightNoGasDayBeforeSuggestedStopScreenshot() {
+        let app = launch()
+        planFixedRoute(in: app)
+        let hotel = revealPlanningRow("hotelStop.Quality Inn.unchecked", in: app)
+        XCTAssertTrue(hotel.exists, diagnosticTree(app))
+        scrollUntilInsidePlanningList(hotel, in: app)
+        tapHotelRadio(hotel)
+        let apply = revealPlanningRow("applyHotels", in: app)
+        XCTAssertTrue(apply.exists, diagnosticTree(app))
+        scrollUntilInsidePlanningList(apply, in: app)
+        apply.tap()
+        waitForBannerToFinish(in: app)
+        assertWaypointListed("Quality Inn", in: app)
+
+        let row = identified("waypoint.Quality Inn", in: app)
+        scrollToTop(app)
+        func rowShowsNoGas() -> Bool { row.exists && row.label.contains("No gas near this hotel") }
+        var noGas = rowShowsNoGas()
+        for _ in 0..<10 where !noGas {
+            if row.exists { break }
+            dragPlanningList(in: app, up: true)
+            noGas = rowShowsNoGas()
+        }
+        noGas = rowShowsNoGas()
+        if row.exists { scrollUntilInsidePlanningList(row, in: app) }
+        snapFoodPair("overnight_nogas_route_iphone", app)
+        XCTAssertTrue(noGas, "Overnight row does not say 'No gas near this hotel': \(row.label)\n\n\(diagnosticTree(app))")
+
+        let pilot = revealPlanningRow("fuelStop.Pilot Madison.unchecked", in: app)
+        XCTAssertTrue(pilot.exists, "No Pilot Madison suggested stop.\n\n\(diagnosticTree(app))")
+        scrollUntilInsidePlanningList(pilot, in: app)
+        snapFoodPair("overnight_nogas_day1_gas_iphone", app)
+        XCTAssertTrue(revealPlanningRow("gasDay.1", in: app).exists, diagnosticTree(app))
+        let onRoute150 = identified("fuelStop.On Route Fuel.unchecked", in: app)
+        XCTAssertFalse(
+            onRoute150.exists && onRoute150.isHittable && onRoute150.frame.maxY < pilot.frame.minY,
+            "On Route Fuel is listed before Pilot Madison.\n\n\(diagnosticTree(app))"
+        )
+    }
 }
