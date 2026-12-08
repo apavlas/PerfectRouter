@@ -113,7 +113,7 @@ enum RideAssistantService {
         - Add a destination with the search field on Plan Ride, or long-press the map to drop a start.
         - Category chips on the map (Gas, Food, Coffee, Scenic, Sights) show suggested stops along the current route. Tap a pin or a row to add it. Recommended fuel stops and hotels are checked, then applied.
         - The Tank range slider sets tank range for this ride; green pump pins are the auto-recommended fuel stops (planned with a ~15% reserve).
-        - Route style is Fastest, Avoid Highways, Scenic, or Twisty (Twisty is Pro).
+        - Route style is Fastest, Avoid Highways, Scenic, or Twisty.
         - Navigate sends the ride to Apple Maps, or Google Maps if it is installed. That also logs the ride in Ride History.
         - Bookmark saves the ride on this device; Share sends a perfectrouter:// link another rider can open.
 

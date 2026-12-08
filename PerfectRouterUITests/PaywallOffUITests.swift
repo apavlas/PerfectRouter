@@ -104,3 +104,54 @@ final class PaywallOffUITests: XCTestCase {
                        "Twisty was not selected: active style=\(active.label)\n\(app.debugDescription)")
     }
 }
+
+extension PaywallOffUITests {
+    /// Plans the stub ride "Test Origin" → "Test Destination" through search.
+    private func planStubRoute(in app: XCUIApplication) {
+        for name in ["Test Origin", "Test Destination"] {
+            let field = app.descendants(matching: .any)["placeSearch"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 10), "Search field missing\n\(app.debugDescription)")
+            PlaceSearchTyping.type(name, into: field, in: app)
+            let result = app.buttons["searchResult.\(name)"]
+            XCTAssertTrue(result.waitForExistence(timeout: 8), "Search result \(name) missing\n\(app.debugDescription)")
+            result.tap()
+            let hide = app.buttons["Hide keyboard"]
+            if hide.exists && hide.isHittable { hide.tap() }
+        }
+    }
+
+    func testToolbarSaveAndShareWorkForAFreeRider() {
+        let app = launchAsFreeRider()
+        planStubRoute(in: app)
+
+        let save = app.buttons["Save Route"]
+        XCTAssertTrue(save.waitForExistence(timeout: 15), "Save Route toolbar button missing\n\(app.debugDescription)")
+        save.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["paywall.headline"].exists)
+        let saveAlert = app.alerts["Save Route"]
+        XCTAssertTrue(saveAlert.waitForExistence(timeout: 5), "Save dialog did not open\n\(app.debugDescription)")
+        saveAlert.buttons["Save"].tap()
+
+        // The saved ride is listed under Saved Routes, with no lock row.
+        let savedSection = app.staticTexts["Saved Routes"]
+        var swipes = 0
+        while !(savedSection.exists && savedSection.isHittable), swipes < 16 {
+            app.swipeUp()
+            swipes += 1
+        }
+        XCTAssertTrue(savedSection.exists, "Saved Routes section missing\n\(app.debugDescription)")
+        XCTAssertFalse(app.descendants(matching: .any)["savedRoutes.locked"].exists, "Saved-ride lock row shown")
+        XCTAssertFalse(app.staticTexts["Save a ride with the bookmark button to find it here later."].exists,
+                       "Saved Routes is still empty after Save")
+        attach("paywall-off-saved-route", app)
+
+        let share = app.buttons["Share Route"]
+        XCTAssertTrue(share.waitForExistence(timeout: 5), "Share Route toolbar button missing\n\(app.debugDescription)")
+        share.tap()
+        XCTAssertTrue(app.navigationBars["Share Ride"].waitForExistence(timeout: 5), "Share Ride did not open\n\(app.debugDescription)")
+        XCTAssertFalse(app.descendants(matching: .any)["paywall.headline"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["paywall.subscribe"].exists)
+        attach("paywall-off-toolbar-save-share", app)
+        XCTAssertEqual(paidTierElements(in: app), [], app.debugDescription)
+    }
+}
