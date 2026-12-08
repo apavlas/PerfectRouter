@@ -24,10 +24,13 @@ final class RoadPickViaTests: XCTestCase {
     func testFlagIsOnAndTheLongPressPicksARoadOnceARouteIsShowingAndSaysPlanFirstBefore() {
         XCTAssertTrue(FeatureFlags.roadPickVia)
         XCTAssertEqual(RoadPick.maxVias, 1)
-        XCTAssertEqual(MapLongPress.action(roadPickEnabled: false, hasRoute: false), .dropStart)
-        XCTAssertEqual(MapLongPress.action(roadPickEnabled: false, hasRoute: true), .dropStart)
-        XCTAssertEqual(MapLongPress.action(roadPickEnabled: true, hasRoute: false), .planFirst)
-        XCTAssertEqual(MapLongPress.action(roadPickEnabled: true, hasRoute: true), .pickRoad)
+        XCTAssertEqual(MapLongPress.action(roadPickEnabled: false, hasRoute: false, hasWaypoints: false), .dropStart)
+        XCTAssertEqual(MapLongPress.action(roadPickEnabled: false, hasRoute: true, hasWaypoints: true), .dropStart)
+        // Empty plan: the hold still sets the start.
+        XCTAssertEqual(MapLongPress.action(roadPickEnabled: true, hasRoute: false, hasWaypoints: false), .dropStart)
+        // A waypoint but no route yet: say plan first.
+        XCTAssertEqual(MapLongPress.action(roadPickEnabled: true, hasRoute: false, hasWaypoints: true), .planFirst)
+        XCTAssertEqual(MapLongPress.action(roadPickEnabled: true, hasRoute: true, hasWaypoints: true), .pickRoad)
     }
 
     // MARK: - Feedback on every hold
@@ -35,6 +38,25 @@ final class RoadPickViaTests: XCTestCase {
     func testTheHoldIsHalfASecondWithTenPointsOfDrift() {
         XCTAssertEqual(MapRoadPickHold.seconds, 0.5)
         XCTAssertEqual(MapRoadPickHold.driftPoints, 10)
+    }
+
+    @MainActor
+    func testAHoldOnAnEmptyPlanDropsTheStartPoint() {
+        let viewModel = RoutePlannerViewModel(stopSearch: EmptyCorridorSearch(), directions: ScriptedRoadDirections())
+        viewModel.roadPickEnabledOverride = true
+        viewModel.roadPickToastClock = RoadPickToastTestClock.never
+        XCTAssertTrue(viewModel.waypoints.isEmpty)
+
+        let action = MapLongPress.action(
+            roadPickEnabled: true,
+            hasRoute: !viewModel.legs.isEmpty,
+            hasWaypoints: !viewModel.waypoints.isEmpty
+        )
+        XCTAssertEqual(action, .dropStart)
+        viewModel.addStart(Waypoint(name: "Start", coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0)))
+
+        XCTAssertEqual(viewModel.waypoints.map(\.name), ["Start"])
+        XCTAssertNil(viewModel.roadPickToast)
     }
 
     @MainActor

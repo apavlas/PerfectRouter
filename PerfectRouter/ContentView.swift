@@ -1172,10 +1172,15 @@ struct ContentView: View {
     }
 
     /// The hold has been reached at `coordinate`. With a route up, a road
-    /// within about 50 m becomes the single via. Without one, the rider is
-    /// told to plan first. Both say something, so a press is never silent.
+    /// within about 50 m becomes the single via. On an empty plan it drops
+    /// the start. With a waypoint but no route, the rider is told to plan
+    /// first.
     private func roadPickHeld(at coordinate: CLLocationCoordinate2D) {
-        switch MapLongPress.action(roadPickEnabled: true, hasRoute: !viewModel.legs.isEmpty) {
+        switch MapLongPress.action(
+            roadPickEnabled: true,
+            hasRoute: !viewModel.legs.isEmpty,
+            hasWaypoints: !viewModel.waypoints.isEmpty
+        ) {
         case .pickRoad:
             viewModel.pickRoad(at: coordinate)
         case .planFirst:

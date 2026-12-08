@@ -2626,20 +2626,49 @@ final class CoreJourneyUITests: XCTestCase {
         )
     }
 
-    func testHoldWithNoRouteSaysPlanARouteFirst() throws {
+    /// An empty plan: the hold still sets the start, as the empty-state copy
+    /// promises. No "Plan a route first" toast.
+    func testHoldOnAnEmptyPlanDropsTheStart() throws {
         let app = launch()
         lowerSheetToExposeTheMap(app)
         let spot = roadPickPressPoint(in: app)
 
         spot.press(forDuration: 0.8)
 
+        // The start is named by reverse geocoding (best effort), so look for
+        // any route row rather than a fixed name.
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'waypoint.'"))
+            .firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 25), "The hold on an empty plan set no start.\n\(diagnosticTree(app))")
+        attachScreenshot("Start dropped on empty plan", of: app)
+        XCTAssertFalse(identified("roadPickToast", in: app).exists, "The empty-plan hold showed a road-pick toast.")
+    }
+
+    /// One waypoint but no route yet: the hold says plan first and adds
+    /// nothing. The start came from a hold on the empty plan.
+    func testHoldWithAWaypointButNoRouteSaysPlanARouteFirst() throws {
+        let app = launch()
+        lowerSheetToExposeTheMap(app)
+        let spot = roadPickPressPoint(in: app)
+        let rows = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'waypoint.'"))
+
+        spot.press(forDuration: 0.8)
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 25), "No start from the first hold.\n\(diagnosticTree(app))")
+        let countBefore = rows.count
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+
+        spot.press(forDuration: 0.8)
+
         let toast = identified("roadPickToast", in: app)
         XCTAssertTrue(
             toast.waitForExistence(timeout: 5),
-            "A hold with no route said nothing.\n\(diagnosticTree(app))"
+            "A hold with a waypoint but no route said nothing.\n\(diagnosticTree(app))"
         )
         XCTAssertEqual(toast.label, "Plan a route first to pick a road.")
         attachScreenshot("Plan a route first toast", of: app)
+        XCTAssertEqual(rows.count, countBefore, "The hold added a waypoint.")
     }
 
     func testHoldFarFromAnyRoadSaysNoRoadHereAndKeepsTheRoute() throws {
