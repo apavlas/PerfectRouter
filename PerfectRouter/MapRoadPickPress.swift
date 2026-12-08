@@ -133,13 +133,8 @@ final class MapRoadPickPressProbe: UIView, UIGestureRecognizerDelegate {
         true
     }
 
-    /// A pin is a control, not road. Holding one is not a pick.
+    /// Warms the haptic engine so the tap lands on the hold, not after it.
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        var view = touch.view
-        while let current = view {
-            if current is MKAnnotationView { return false }
-            view = current.superview
-        }
         haptic.prepare()
         return true
     }

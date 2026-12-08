@@ -2608,10 +2608,14 @@ final class CoreJourneyUITests: XCTestCase {
         lowerSheetToExposeTheMap(app)
         let map = app.maps.firstMatch
         let spot = roadPickPressPoint(in: app)
+        // Let the sheet and the fit settle so the first frame is the resting map.
+        RunLoop.current.run(until: Date().addingTimeInterval(2.5))
+        attachScreenshot("Map before hold", of: app)
         let before = map.screenshot().pngRepresentation
 
         spot.press(forDuration: 0.3, thenDragTo: spot.withOffset(CGVector(dx: 6, dy: 4)), withVelocity: .slow, thenHoldForDuration: 0.7)
 
+        attachScreenshot("Map after hold", of: app)
         XCTAssertEqual(before, map.screenshot().pngRepresentation, "The map slid during a hold.")
     }
 
