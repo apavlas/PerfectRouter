@@ -563,6 +563,8 @@ final class UITestStubServices: DirectionsProviding, StopSearching, PlaceSearchi
     /// normal launch never uses this stub.
     static let responseDelay: Duration = .seconds(3)
 
+    static let noRoadNearPress = ProcessInfo.processInfo.arguments.contains("-UITestNoRoadNearPress")
+
     func calculateRoutes(
         from origin: CLLocationCoordinate2D,
         to destination: CLLocationCoordinate2D,
@@ -575,6 +577,14 @@ final class UITestStubServices: DirectionsProviding, StopSearching, PlaceSearchi
         // canned geometry does not vary with them.
         _ = avoidsTolls
         _ = departure
+        // A road-pick snap asks for a short hop from the pressed point.
+        // `-UITestNoRoadNearPress` answers those with no road, as a press
+        // in a field would, and leaves every planned route alone.
+        if Self.noRoadNearPress, origin.isValidLocation, destination.isValidLocation,
+           CLLocation(latitude: origin.latitude, longitude: origin.longitude)
+               .distance(from: CLLocation(latitude: destination.latitude, longitude: destination.longitude)) < 1_000 {
+            return []
+        }
         try await Task.sleep(for: Self.responseDelay)
         guard origin.isValidLocation, destination.isValidLocation else { return [] }
         return StubRouteBuilder.routes(
