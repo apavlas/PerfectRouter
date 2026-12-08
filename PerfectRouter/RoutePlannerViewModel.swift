@@ -2037,11 +2037,12 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         let end = waypointDistance(at: destination)
         var stops: [(distance: CLLocationDistance, isFill: Bool)] = []
         for index in 0..<destination where !waypoints[index].isRoadPickVia {
-            let isFill = index == 0 || Self.isTankFill(
-                isGasFill: waypoints[index].isGasFill,
-                isOvernight: waypoints[index].isOvernight,
-                overnightHasGas: overnightHasGas(at: index)
-            )
+            // An Overnight counts as a full tank only when its row names
+            // the nearby station (`overnightFillUpNotice`), so the last-leg
+            // line rests on a fill-up the rider can see.
+            let isFill = index == 0
+                || waypoints[index].isGasFill
+                || overnightFillUpNotice(at: index) != nil
             stops.append((waypointDistance(at: index), isFill))
         }
         guard let start = stops.last else { return nil }
@@ -3100,7 +3101,9 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         } else if waypointIsBeyondRemainingRange(at: index) {
             notices.append(Self.pastRangeNotice)
         }
-        if let note = overnightNoGasNote(at: index) {
+        if let note = overnightFillUpNotice(at: index) {
+            notices.append(note)
+        } else if let note = overnightNoGasNote(at: index) {
             notices.append(note)
         }
         if let note = overnightWindowNote(at: index) {
@@ -3644,6 +3647,57 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             return nil
         }
         return overnightHasGas(at: index) ? nil : Self.noGasNearHotelNotice
+    }
+
+    /// Ralph (build 20): the station an Overnight's row names as its
+    /// fill-up. Same pumps as the #61 Fill check (on the route, within 5 mi
+    /// along it, search finished); the closest one to the hotel wins.
+    func overnightFillUpStation(at index: Int) -> (station: SuggestedStop, metersFromHotel: CLLocationDistance)? {
+        guard waypoints.indices.contains(index), index > 0, index < waypoints.count - 1,
+              waypoints[index].isOvernight,
+              cachedDriveLegs.count + 1 == waypoints.count,
+              !isSearchingGas else { return nil }
+        let hotel = waypoints[index]
+        let overnightMeters = waypointDistance(at: index)
+        if unsearchedFuelDistances.contains(where: { abs($0 - overnightMeters) <= Self.fuelSearchCoverStepMeters }) {
+            return nil
+        }
+        let highlights = rideHighlights
+        let hotelLocation = CLLocation(latitude: hotel.coordinate.latitude, longitude: hotel.coordinate.longitude)
+        let candidates = gasStations
+            .filter { FuelPumpCheck.isFuelPump($0, highlights: highlights) }
+            .filter { pump in
+                Self.overnightHasGas(
+                    overnightMeters: overnightMeters,
+                    pumps: [(distance: pump.distanceAlongRoute, detour: pump.detourMeters)]
+                )
+            }
+            .map { pump -> (station: SuggestedStop, metersFromHotel: CLLocationDistance) in
+                (pump, hotelLocation.distance(from: CLLocation(latitude: pump.coordinate.latitude, longitude: pump.coordinate.longitude)))
+            }
+        return candidates.min { lhs, rhs in
+            if abs(lhs.metersFromHotel - rhs.metersFromHotel) > 1 { return lhs.metersFromHotel < rhs.metersFromHotel }
+            return lhs.station.name < rhs.station.name
+        }
+    }
+
+    /// "Fill up: Alt 180, 2 mi from hotel" on an Overnight whose row names
+    /// its nearby station. Nil when there is no such station.
+    func overnightFillUpNotice(at index: Int) -> String? {
+        guard let found = overnightFillUpStation(at: index) else { return nil }
+        return Self.fillUpNotice(
+            stationName: found.station.name,
+            metersFromHotel: found.metersFromHotel,
+            usesMetric: AppSettings.usesMetricUnits
+        )
+    }
+
+    nonisolated static func fillUpNotice(
+        stationName: String,
+        metersFromHotel: CLLocationDistance,
+        usesMetric: Bool
+    ) -> String {
+        "Fill up: \(stationName), \(FuelStopRidingTime.formatDistance(metersFromHotel, usesMetric: usesMetric)) from hotel"
     }
 
     nonisolated static func samePlace(_ lhs: SuggestedStop, _ rhs: SuggestedStop) -> Bool {

@@ -122,6 +122,8 @@ struct GasListGrouping: Equatable {
     var showsLegHeaders: Bool
     var stationCount: Int
     var pastRange: Bool
+    /// The no-fuel last-leg line is in the list (`droppingLastLegPumps`).
+    var showsNoFuelNeededLine: Bool = false
 
     /// "Leg 2 · 86 mi (166 mi from start)". The leg's own length comes
     /// first, from the previous leg's fill to this leg's recommended fill,
@@ -394,7 +396,8 @@ struct GasListGrouping: Equatable {
             showsDayHeaders: showsDayHeaders,
             showsLegHeaders: true,
             stationCount: legs.reduce(0) { $0 + $1.stationCount },
-            pastRange: legs.contains(where: \.pastRange)
+            pastRange: legs.contains(where: \.pastRange),
+            showsNoFuelNeededLine: true
         )
     }
 

@@ -350,6 +350,7 @@ struct WaypointsSection: View {
                     dayHeadingSlot(dayTitle)
                     waypointName(waypoint)
                     ridingCaption(caption, overLimitDay: overDay)
+                    overnightGasNotice(at: index, waypoint: waypoint)
                     if let tight = viewModel.waypointTightLegWarning(at: index) {
                         Text(tight)
                             .font(.caption.weight(.semibold))
@@ -453,6 +454,21 @@ struct WaypointsSection: View {
             }
             .buttonStyle(.borderless)
             .accessibilityIdentifier(AccessibilityID.chooseHotel(day.dayNumber))
+        }
+    }
+
+    /// Ralph (build 20): an Overnight's row names its nearby fill-up,
+    /// "Fill up: Alt 180, 2 mi from hotel", or says "No gas near this
+    /// hotel" (#61). Only a named fill-up makes the last leg count a full
+    /// tank.
+    @ViewBuilder
+    private func overnightGasNotice(at index: Int, waypoint: Waypoint) -> some View {
+        if waypoint.isOvernight,
+           let notice = viewModel.overnightFillUpNotice(at: index) ?? viewModel.overnightNoGasNote(at: index) {
+            Text(notice)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier(AccessibilityID.overnightGasNotice(waypoint.name))
         }
     }
 
@@ -593,21 +609,27 @@ struct SuggestionsSection: View {
             if viewModel.selectedCategory == .gas, !viewModel.gasListStations.isEmpty {
                 let grouping = viewModel.gasListGrouping
                 let expanded = viewModel.gasListExpanded
-                CollapsibleSectionHeader(
-                    title: CollapsibleListCopy.gasTitle(count: grouping.stationCount),
-                    expanded: expanded,
-                    identifier: AccessibilityID.gasListHeader,
-                    label: CollapsibleListCopy.stateLabel(
+                // Ralph (build 20): "Suggested Gas Stops (0)" next to the
+                // no-fuel last-leg line is noise. Hide the header then and
+                // always show the rows, so the rider sees only that line.
+                let hidesHeader = grouping.showsNoFuelNeededLine && grouping.stationCount == 0
+                if !hidesHeader {
+                    CollapsibleSectionHeader(
                         title: CollapsibleListCopy.gasTitle(count: grouping.stationCount),
                         expanded: expanded,
-                        pastRange: grouping.pastRange
-                    ),
-                    showsPastRange: !expanded && grouping.pastRange,
-                    action: { viewModel.toggleGasList() }
-                )
-                // Scroll target for the UI-test SCROLL request.
-                .id(AccessibilityID.gasListHeader)
-                if expanded, !viewModel.gasListRows.isEmpty {
+                        identifier: AccessibilityID.gasListHeader,
+                        label: CollapsibleListCopy.stateLabel(
+                            title: CollapsibleListCopy.gasTitle(count: grouping.stationCount),
+                            expanded: expanded,
+                            pastRange: grouping.pastRange
+                        ),
+                        showsPastRange: !expanded && grouping.pastRange,
+                        action: { viewModel.toggleGasList() }
+                    )
+                    // Scroll target for the UI-test SCROLL request.
+                    .id(AccessibilityID.gasListHeader)
+                }
+                if expanded || hidesHeader, !viewModel.gasListRows.isEmpty {
                     let stops = Dictionary(
                         viewModel.gasListStations.map { ($0.id, $0) },
                         uniquingKeysWith: { first, _ in first }

@@ -182,6 +182,73 @@ final class LastLegNoFuelTests: XCTestCase {
         XCTAssertEqual(viewModel.lastLegFuel?.needsNoFuel, true)
     }
 
+    private func overnight(_ name: String, _ miles: Double) -> Waypoint {
+        Waypoint(name: name, coordinate: coordinate(atMiles: miles), isOvernight: true)
+    }
+
+    /// Ralph: an Overnight whose row names its nearby station is a full
+    /// tank for the last leg. Hotel at 60, Shell 2 mi past it, 40 mi to
+    /// Amarillo on a 100 mi tank: 60 mi since the start would leave 40 mi,
+    /// but the named fill-up makes it a full tank, so the pumps drop.
+    func testOvernightWithNamedFillUpCountsAFullTankForTheLastLeg() {
+        let viewModel = ride(
+            [stop("Start", 0), overnight("Days Inn", 60), stop("Amarillo", 100)],
+            pumps: [pump("Shell", 62), pump("Pump 80", 80)]
+        )
+        XCTAssertEqual(
+            viewModel.overnightFillUpNotice(at: 1),
+            "Fill up: Shell, 2 mi from hotel"
+        )
+        XCTAssertTrue(viewModel.waypointRangeNotices(at: 1).contains("Fill up: Shell, 2 mi from hotel"))
+        let lastLeg = viewModel.lastLegFuel
+        XCTAssertEqual((lastLeg?.startMeters ?? -1) / mile, 60, accuracy: 0.1)
+        XCTAssertEqual((lastLeg?.fuelAtStartMeters ?? -1) / mile, 100, accuracy: 0.1)
+        XCTAssertEqual(lastLeg?.needsNoFuel, true)
+        XCTAssertEqual(legTitles(viewModel).last, "Last leg · 40 mi to Amarillo · no fuel needed")
+        XCTAssertFalse(listedPumps(viewModel).contains("Pump 80"))
+    }
+
+    /// Ralph: an Overnight with no gas within 5 mi uses the leftover fuel.
+    /// Hotel at 60 with the nearest pump 20 mi on, 40 mi to Amarillo:
+    /// 40 mi left, 40 − 40 = 0 < 15 mi reserve, so the pumps stay.
+    func testOvernightWithoutNearbyGasUsesLeftoverFuelForTheLastLeg() {
+        let viewModel = ride(
+            [stop("Start", 0), overnight("Days Inn", 60), stop("Amarillo", 100)],
+            pumps: [pump("Pump 80", 80), pump("Pump 90", 90)]
+        )
+        XCTAssertNil(viewModel.overnightFillUpNotice(at: 1))
+        XCTAssertTrue(viewModel.waypointRangeNotices(at: 1).contains("No gas near this hotel"))
+        let lastLeg = viewModel.lastLegFuel
+        XCTAssertEqual((lastLeg?.fuelAtStartMeters ?? -1) / mile, 40, accuracy: 0.1)
+        XCTAssertEqual(lastLeg?.needsNoFuel, false)
+        XCTAssertFalse(legTitles(viewModel).contains { $0.contains("no fuel needed") })
+        XCTAssertTrue(listedPumps(viewModel).contains("Pump 80"))
+    }
+
+    /// Ralph: no "Suggested Gas Stops (0)" header when the no-fuel line is
+    /// the only thing in the list.
+    func testZeroGasHeaderIsHiddenWhenTheNoFuelLineShows() {
+        let viewModel = ride(
+            [stop("Start", 0), stop("Amarillo", 90)],
+            pumps: [pump("Pump 40", 40), pump("Pump 85", 85)]
+        )
+        viewModel.fuelRangeMeters = 200 * mile
+        XCTAssertEqual(viewModel.gasListStations.count, 2)
+        let grouping = viewModel.gasListGrouping
+        XCTAssertTrue(grouping.showsNoFuelNeededLine)
+        XCTAssertEqual(grouping.stationCount, 0)
+    }
+
+    func testGasHeaderStaysWhenPumpsRemainBeforeTheLastLeg() {
+        let viewModel = ride(
+            [stop("Start", 0), stop("Love's", 50, gas: true), stop("Cadillac Ranch", 80), stop("Amarillo", 120)],
+            pumps: [pump("Love's", 50), pump("Pump 65", 65), pump("Pump 100", 100)]
+        )
+        let grouping = viewModel.gasListGrouping
+        XCTAssertTrue(grouping.showsNoFuelNeededLine)
+        XCTAssertGreaterThan(grouping.stationCount, 0)
+    }
+
     func testReserveBoundaryMatchesTheTightLegWarning() {
         let tank = 100 * mile
         XCTAssertTrue(RoutePlannerViewModel.lastLegNeedsNoFuel(lastLegMeters: 85 * mile, fuelAtStartMeters: tank, tankMeters: tank))
