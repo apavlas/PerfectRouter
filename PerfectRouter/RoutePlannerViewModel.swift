@@ -1994,7 +1994,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             )
         }
         let farthest = stations.map(\.distance).max() ?? 0
-        return GasListGrouping.make(
+        let grouping = GasListGrouping.make(
             stations: stations,
             fillDistances: fills,
             daySpans: spans,
@@ -2002,6 +2002,80 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             usesMetric: AppSettings.usesMetricUnits,
             rangeMeters: fuelRangeMeters
         )
+        guard let lastLeg = lastLegFuel, lastLeg.needsNoFuel else { return grouping }
+        return grouping.droppingLastLegPumps(
+            lastLegStart: lastLeg.startMeters,
+            lastLegMeters: lastLeg.legMeters,
+            destinationName: waypoints.last?.name ?? "",
+            daySpans: spans,
+            usesMetric: AppSettings.usesMetricUnits
+        )
+    }
+
+    /// The last leg of the ride: from the last stop before the destination
+    /// to the destination, and the fuel on board there.
+    struct LastLegFuel: Equatable {
+        var startMeters: CLLocationDistance
+        var legMeters: CLLocationDistance
+        var fuelAtStartMeters: CLLocationDistance
+        var needsNoFuel: Bool
+    }
+
+    /// Nil until the route's legs line up with its waypoints.
+    ///
+    /// A road-pick via only shapes the line, so it is not a stop. The last
+    /// leg starts at the last other stop before the destination, or at the
+    /// route start when there is none.
+    ///
+    /// Fuel on board at that start: a full tank when the start is a Fill
+    /// (the route start, an applied gas stop, or an Overnight with gas
+    /// within 5 mi, #61). Otherwise the tank minus the miles ridden since
+    /// the last Fill.
+    var lastLegFuel: LastLegFuel? {
+        guard waypoints.count >= 2, cachedDriveLegs.count + 1 == waypoints.count else { return nil }
+        let destination = waypoints.count - 1
+        let end = waypointDistance(at: destination)
+        var stops: [(distance: CLLocationDistance, isFill: Bool)] = []
+        for index in 0..<destination where !waypoints[index].isRoadPickVia {
+            let isFill = index == 0 || Self.isTankFill(
+                isGasFill: waypoints[index].isGasFill,
+                isOvernight: waypoints[index].isOvernight,
+                overnightHasGas: overnightHasGas(at: index)
+            )
+            stops.append((waypointDistance(at: index), isFill))
+        }
+        guard let start = stops.last else { return nil }
+        let lastFill = stops.last(where: \.isFill)?.distance ?? 0
+        let tank = fuelRangeMeters
+        let fuelAtStart = start.isFill ? tank : tank - (start.distance - lastFill)
+        let leg = end - start.distance
+        return LastLegFuel(
+            startMeters: start.distance,
+            legMeters: leg,
+            fuelAtStartMeters: fuelAtStart,
+            needsNoFuel: Self.lastLegNeedsNoFuel(
+                lastLegMeters: leg,
+                fuelAtStartMeters: fuelAtStart,
+                tankMeters: tank
+            )
+        )
+    }
+
+    /// Drop the last leg's pumps when the fuel on board at its start covers
+    /// the leg and still leaves the reserve the tight-leg warning uses:
+    /// the tank past `fuelSafetyFactor` × tank (15 mi on a 100 mi tank).
+    /// The reserve is a fixed share of the tank, so it is subtracted from
+    /// the fuel on board, not scaled to it. With a full tank this is exactly
+    /// "the tight-leg warning does not fire" (`tightLegWarning`).
+    nonisolated static func lastLegNeedsNoFuel(
+        lastLegMeters: CLLocationDistance,
+        fuelAtStartMeters: CLLocationDistance,
+        tankMeters: CLLocationDistance
+    ) -> Bool {
+        guard lastLegMeters.isFinite, lastLegMeters >= 0,
+              fuelAtStartMeters.isFinite, tankMeters > 0 else { return false }
+        let reserve = tankMeters * (1 - fuelSafetyFactor)
+        return fuelAtStartMeters - lastLegMeters >= reserve
     }
 
     var gasListRows: [GasListGrouping.Row] {
