@@ -194,6 +194,12 @@ enum UITestFixture {
         Place(name: "Alt 120", milesNorth: 120, eastMeters: 800, searchable: false, gasStation: true),
         Place(name: "Alt 140", milesNorth: 140, eastMeters: 800, searchable: false, gasStation: true),
         Place(name: "Alt 180", milesNorth: 180, eastMeters: 800, searchable: false, gasStation: true),
+        // Build 20 last leg: a pump beside the evening-2 stub hotel
+        // (Weatherford Inn, mile 180, 2 mi east). Once the hotel is applied
+        // the route bends through it, so Alt 180 (800 m east) is ~1.5 mi off
+        // the route and fails the #61 1 mi detour check. This pump sits on
+        // the hotel side, 2 mi north, so the Overnight row can name it.
+        Place(name: "Shell Weatherford", milesNorth: 182, eastMeters: 2 * metersPerMile, searchable: false, gasStation: true),
         Place(name: "Alt 200", milesNorth: 200, eastMeters: 800, searchable: false, gasStation: true),
         Place(name: "Alt 210", milesNorth: 210, eastMeters: 800, searchable: false, gasStation: true),
         // FUEL-7: a restored display station the gas search also returns.

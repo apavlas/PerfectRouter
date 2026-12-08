@@ -2762,11 +2762,6 @@ final class CoreJourneyUITests: XCTestCase {
         search("Test Origin", in: app)
         search("Test Destination", in: app)
         expandPlanningSheet(app)
-        let header = revealPlanningRow("gasListHeader", in: app)
-        if header.label.contains("collapsed") {
-            scrollUntilInsidePlanningList(header, in: app)
-            header.tap()
-        }
         let leg = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'no fuel needed'")).firstMatch
         var found = leg.waitForExistence(timeout: 5)
         // The stub ride is three days long; the last-leg line sits below the fold.
@@ -2777,5 +2772,48 @@ final class CoreJourneyUITests: XCTestCase {
         if found { scrollUntilInsidePlanningList(leg, in: app) }
         snapFoodPair("lastleg_nofuel_\(UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")", app)
         XCTAssertTrue(found, "No 'no fuel needed' last-leg line.\n\n\(diagnosticTree(app))")
+        // Ralph: no "Suggested Gas Stops (0)" header beside the no-fuel line.
+        XCTAssertFalse(identified("gasListHeader", in: app).exists, diagnosticTree(app))
+        XCTAssertFalse(
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Suggested Gas Stops'")).firstMatch.exists,
+            diagnosticTree(app)
+        )
+    }
+
+    /// Screenshot of an Overnight row that names its fill-up, "Fill up:
+    /// <station>, N mi from hotel" (Ralph, build 20). Stub: Weatherford Inn
+    /// at mile 180, 2 mi east. The stub pump Shell Weatherford (mile 182,
+    /// 2 mi east) sits beside it on the route through the hotel.
+    func testOvernightFillUpNoticeScreenshot() {
+        let app = launch()
+        planFixedRoute(in: app)
+        let hotel = revealPlanningRow("hotelStop.Weatherford Inn.unchecked", in: app)
+        XCTAssertTrue(hotel.exists, diagnosticTree(app))
+        scrollUntilInsidePlanningList(hotel, in: app)
+        tapHotelRadio(hotel)
+        let apply = revealPlanningRow("applyHotels", in: app)
+        XCTAssertTrue(apply.exists, diagnosticTree(app))
+        scrollUntilInsidePlanningList(apply, in: app)
+        apply.tap()
+        waitForBannerToFinish(in: app)
+        assertWaypointListed("Weatherford Inn", in: app)
+        // The row is one accessibility element (WaypointAccessibility), so the
+        // fill-up line is read from the row's label. Start at the top of the
+        // sheet, then walk down until the Overnight row is on screen.
+        let row = identified("waypoint.Weatherford Inn", in: app)
+        scrollToTop(app)
+        func rowShowsFillUp() -> Bool { row.exists && row.label.contains("Fill up: ") }
+        var found = rowShowsFillUp()
+        for _ in 0..<10 where !found {
+            if row.exists { break }
+            dragPlanningList(in: app, up: true)
+            found = rowShowsFillUp()
+        }
+        found = rowShowsFillUp()
+        if row.exists { scrollUntilInsidePlanningList(row, in: app) }
+        snapFoodPair("lastleg_overnight_fillup_iphone", app)
+        XCTAssertTrue(row.exists, "Overnight row not on screen.\n\n\(diagnosticTree(app))")
+        XCTAssertTrue(found, "No fill-up line on the Overnight row: \(row.label)\n\n\(diagnosticTree(app))")
+        XCTAssertTrue(row.label.contains("from hotel"), row.label)
     }
 }
