@@ -53,7 +53,7 @@ A planned night on the ride: the point where the predicted clock reaches hotel t
 _Avoid_: 6 PM point, hotel evening, night
 
 **Overnight**:
-A hotel the rider applied as a waypoint. It always ends the riding day it is reached on (the day whose predicted arrival is closest to hotel time) and becomes that day's Evening, wherever it falls; riders see a note when it is reached outside the hotel window. It is a Fill only when a gas station sits within 5 miles along the route on either side of it; otherwise fuel carries over from the previous Fill and riders see "No gas near this hotel".
+A hotel the rider applied as a waypoint. It always ends the riding day it is reached on (the day whose predicted arrival is closest to hotel time) and becomes that day's Evening, wherever it falls; riders see a note when it is reached outside the hotel window. It is a Fill only when its row names a fill-up: a gas station within 5 miles along the route on either side of it. Every fuel number (tight-leg warnings, fuel rows, suggested stops, the last-leg line) uses that one rule; otherwise fuel carries over from the previous Fill and riders see "No gas near this hotel".
 _Avoid_: Hotel stop, night stop
 
 **Riding day**:
@@ -83,7 +83,7 @@ A gas station in its role on a ride: chosen by the planner or added by the rider
 _Avoid_: Gas stop, refuel stop
 
 **Fill**:
-A point on the ride where the tank counts as full: the ride start, an applied fuel stop, or an Overnight with a gas station close by. The ride start is always a Fill; riders are expected to leave with a full tank. Each tank is measured from the previous Fill.
+A point on the ride where the tank counts as full: the ride start, an applied fuel stop, or an Overnight with a named fill-up. The ride start is always a Fill; riders are expected to leave with a full tank. Each tank is measured from the previous Fill.
 _Avoid_: Refuel, tank fill, gas fill
 
 **Tank range**:
