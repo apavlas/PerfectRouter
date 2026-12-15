@@ -340,7 +340,7 @@ struct ContentView: View {
         }
         .onOpenURL { url in
             // A shared ride opens on Free; a GPX file is Pro.
-            if SharedRoute(url: url) == nil, !proStore.isPro {
+            if SharedRoute(url: url) == nil, !proStore.featuresUnlocked {
                 paywallFeature = .gpx
                 return
             }
@@ -746,9 +746,9 @@ struct ContentView: View {
                 )
                 WaypointsSection(viewModel: viewModel, onUseMapCenterAsStart: addStartFromMapCenter)
                 RideSummarySection(viewModel: viewModel)
-                if !proStore.isPro, viewModel.canShareRoute {
+                if proStore.showsPaidTierUI, !proStore.isPro, viewModel.canShareRoute {
                     ProUpsellRow { paywallFeature = .lodging }
-                } else if let reminder = proStore.billingReminderText {
+                } else if proStore.showsPaidTierUI, let reminder = proStore.billingReminderText {
                     BillingReminderRow(text: reminder) { showingManageSubscription = true }
                 } else {
                     FocusPlaceholderRow()
@@ -775,12 +775,12 @@ struct ContentView: View {
                 DepartureSection(viewModel: viewModel)
                 RouteStyleSection(
                     viewModel: viewModel,
-                    proUnlocked: proStore.isPro,
+                    proUnlocked: proStore.featuresUnlocked,
                     onLockedStyle: { paywallFeature = .twisty }
                 )
                 SavedRoutesSection(
                     viewModel: viewModel,
-                    proUnlocked: proStore.isPro,
+                    proUnlocked: proStore.featuresUnlocked,
                     onLoad: loadSaved,
                     onLocked: { paywallFeature = .saveAndShare }
                 )
@@ -898,7 +898,7 @@ struct ContentView: View {
                             Label("Settings", systemImage: "gearshape")
                         }
                         Button {
-                            if proStore.isPro {
+                            if proStore.featuresUnlocked {
                                 showingHistory = true
                             } else {
                                 paywallFeature = .rideHistory
@@ -918,7 +918,7 @@ struct ContentView: View {
                 if viewModel.canShareRoute {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
-                            guard ProAccess.canSaveRoute(savedCount: viewModel.savedRoutes.count, isPro: proStore.isPro) else {
+                            guard ProAccess.canSaveRoute(savedCount: viewModel.savedRoutes.count, isPro: proStore.featuresUnlocked) else {
                                 paywallFeature = .saveAndShare
                                 return
                             }
@@ -930,7 +930,7 @@ struct ContentView: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
-                            if proStore.isPro {
+                            if proStore.featuresUnlocked {
                                 showingShareRide = true
                             } else {
                                 paywallFeature = .saveAndShare
@@ -968,17 +968,25 @@ struct ContentView: View {
             .sheet(isPresented: $showingShareRide) {
                 ShareRideView(viewModel: viewModel)
             }
-            .sheet(item: $paywallFeature) { feature in
+            // Last line of defence: with the paywall switched off the sheet
+            // never presents, whatever set `paywallFeature`.
+            .sheet(item: Binding(
+                get: { proStore.showsPaidTierUI ? paywallFeature : nil },
+                set: { paywallFeature = $0 }
+            )) { feature in
                 PaywallView(feature: feature)
             }
-            .manageSubscriptionsSheet(isPresented: $showingManageSubscription)
+            .manageSubscriptionsSheet(isPresented: Binding(
+                get: { proStore.showsPaidTierUI && showingManageSubscription },
+                set: { showingManageSubscription = $0 }
+            ))
             .onChange(of: showingManageSubscription) { _, isShowing in
                 // The rider may have cancelled or changed plan there.
                 if !isShowing { Task { await proStore.refreshEntitlements() } }
             }
             .task { await proStore.start() }
-            .onChange(of: proStore.isPro, initial: true) { _, isPro in
-                viewModel.proUnlocked = isPro
+            .onChange(of: proStore.featuresUnlocked, initial: true) { _, unlocked in
+                viewModel.proUnlocked = unlocked
             }
             .sheet(isPresented: $showingRiderGroups) {
                 RiderGroupsView(viewModel: viewModel)

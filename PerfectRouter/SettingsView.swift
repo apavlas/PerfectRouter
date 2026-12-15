@@ -35,38 +35,41 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    if proStore.isPro {
-                        Label("Pro is on", systemImage: "checkmark.seal.fill")
-                        if let reminder = proStore.billingReminderText {
-                            Text(reminder)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        Button("Cancel or Change Plan") { showingManageSubscription = true }
-                            .accessibilityIdentifier("settings.manageSubscription")
-                    } else {
-                        Button {
-                            showingPaywall = true
-                        } label: {
-                            Label("Get Pro", systemImage: "sparkles")
-                        }
-                        .accessibilityIdentifier("settings.getPro")
-                        Button("Restore Purchases") {
-                            Task {
-                                let restored = await proStore.restore()
-                                restoreMessage = restored ? "Pro is on." : "No Pro subscription was found for this Apple Account."
+                // Paywall off: no paid tier to show, buy, restore or manage.
+                if proStore.showsPaidTierUI {
+                    Section {
+                        if proStore.isPro {
+                            Label("Pro is on", systemImage: "checkmark.seal.fill")
+                            if let reminder = proStore.billingReminderText {
+                                Text(reminder)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Button("Cancel or Change Plan") { showingManageSubscription = true }
+                                .accessibilityIdentifier("settings.manageSubscription")
+                        } else {
+                            Button {
+                                showingPaywall = true
+                            } label: {
+                                Label("Get Pro", systemImage: "sparkles")
+                            }
+                            .accessibilityIdentifier("settings.getPro")
+                            Button("Restore Purchases") {
+                                Task {
+                                    let restored = await proStore.restore()
+                                    restoreMessage = restored ? "Pro is on." : "No Pro subscription was found for this Apple Account."
+                                }
                             }
                         }
+                    } header: {
+                        Text("PerfectRouter Pro")
                     }
-                } header: {
-                    Text("PerfectRouter Pro")
                 }
 
                 Section {
                     Picker("Route style", selection: $routeStyle) {
                         ForEach(RouteStyle.allCases) { style in
-                            Label(RouteStyle.label(style, proUnlocked: proStore.isPro), systemImage: style.systemImage)
+                            Label(RouteStyle.label(style, proUnlocked: proStore.featuresUnlocked), systemImage: style.systemImage)
                                 .tag(style)
                         }
                     }
@@ -137,10 +140,16 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
-            .sheet(isPresented: $showingPaywall) {
+            .sheet(isPresented: Binding(
+                get: { proStore.showsPaidTierUI && showingPaywall },
+                set: { showingPaywall = $0 }
+            )) {
                 PaywallView(feature: nil)
             }
-            .manageSubscriptionsSheet(isPresented: $showingManageSubscription)
+            .manageSubscriptionsSheet(isPresented: Binding(
+                get: { proStore.showsPaidTierUI && showingManageSubscription },
+                set: { showingManageSubscription = $0 }
+            ))
             .onChange(of: showingManageSubscription) { _, isShowing in
                 if !isShowing { Task { await proStore.refreshEntitlements() } }
             }

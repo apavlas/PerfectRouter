@@ -90,6 +90,20 @@ enum ProAccess {
         isPro || savedCount < freeSavedRouteLimit
     }
 
+    /// Whether Pro features run for this rider. With the paywall switched
+    /// off (`FeatureFlags.paywallEnabled`), everyone is unlocked. With it on,
+    /// only a current subscription. Pass the StoreKit entitlement (`isPro`).
+    static func featuresUnlocked(isPro: Bool, paywallEnabled: Bool = FeatureFlags.paywallEnabled) -> Bool {
+        !paywallEnabled || isPro
+    }
+
+    /// Whether paid-tier UI may appear at all: the Settings "PerfectRouter
+    /// Pro" section, paywall sheets, upsell and lock rows, billing reminder
+    /// lines, the trial-ending notification, and purchase / restore.
+    static func showsPaidTierUI(paywallEnabled: Bool = FeatureFlags.paywallEnabled) -> Bool {
+        paywallEnabled
+    }
+
     /// Stub and smoke UI test launches run as Pro so they reach every
     /// feature; `-UITestFreeTier` runs one as Free.
     static let freeTierArgument = "-UITestFreeTier"
@@ -206,7 +220,19 @@ final class ProStore {
         isPro = ProAccess.isActive(current, now: Date())
         defaults.set(isPro, forKey: Self.lastKnownProKey)
         renewal = isPro ? await Self.renewal(for: latest) : nil
-        await reminderNotifier.update(trialEnding: renewal)
+        // Paywall off: never schedule the trial-ending notification, and
+        // remove one an earlier build left pending.
+        await reminderNotifier.update(trialEnding: ProAccess.showsPaidTierUI() ? renewal : nil)
+    }
+
+    /// Whether Pro features run for this rider (see `ProAccess.featuresUnlocked`).
+    var featuresUnlocked: Bool {
+        ProAccess.featuresUnlocked(isPro: isPro)
+    }
+
+    /// Whether paid-tier UI may appear (see `ProAccess.showsPaidTierUI`).
+    var showsPaidTierUI: Bool {
+        ProAccess.showsPaidTierUI()
     }
 
     /// The renewal facts for the current Pro transaction: when it next
@@ -251,6 +277,7 @@ final class ProStore {
     }
 
     func purchase(_ product: Product) async -> PurchaseOutcome {
+        guard ProAccess.showsPaidTierUI() else { return .cancelled }
         do {
             switch try await product.purchase() {
             case .success(let verification):
@@ -273,6 +300,7 @@ final class ProStore {
     /// Restore Purchases: syncs with the App Store, which may ask the rider
     /// to sign in. Returns whether Pro is on afterward.
     func restore() async -> Bool {
+        guard ProAccess.showsPaidTierUI() else { return featuresUnlocked }
         try? await AppStore.sync()
         await refreshEntitlements()
         return isPro
