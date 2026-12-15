@@ -122,6 +122,8 @@ struct GasListGrouping: Equatable {
     var showsLegHeaders: Bool
     var stationCount: Int
     var pastRange: Bool
+    /// The no-fuel last-leg line is in the list (`droppingLastLegPumps`).
+    var showsNoFuelNeededLine: Bool = false
 
     /// "Leg 2 · 86 mi (166 mi from start)". The leg's own length comes
     /// first, from the previous leg's fill to this leg's recommended fill,
@@ -338,6 +340,77 @@ struct GasListGrouping: Equatable {
             pastRange: stations.contains(where: \.pastRange),
             hopStartDistance: min(previousMarker, marker)
         )
+    }
+
+    /// Ralph's last-leg rule (build 20): when the fuel on board at the start
+    /// of the last leg covers that leg with the planner's reserve, the last
+    /// leg lists no pumps and its header reads
+    /// "Last leg · 10 mi to Amarillo · no fuel needed".
+    ///
+    /// Every listed pump past `lastLegStart` is dropped. The legs left keep
+    /// their titles and order; a leg left with no pumps goes. The no-fuel leg is added at the end on the day where it
+    /// starts, and leg headers are shown so its line is visible.
+    func droppingLastLegPumps(
+        lastLegStart: CLLocationDistance,
+        lastLegMeters: CLLocationDistance,
+        destinationName: String,
+        daySpans: [DaySpan],
+        usesMetric: Bool
+    ) -> GasListGrouping {
+        let tolerance = FuelStopRidingTime.sameStopToleranceMeters
+        var legs = days.flatMap(\.legs)
+        for index in legs.indices {
+            legs[index].preview.removeAll { $0.distance > lastLegStart + tolerance }
+            legs[index].overflow.removeAll { $0.distance > lastLegStart + tolerance }
+        }
+        legs.removeAll { $0.stationCount == 0 }
+        let number = (legs.map(\.number).max() ?? 0) + 1
+        legs.append(
+            Leg(
+                number: number,
+                dayNumber: Self.dayNumber(for: lastLegStart, spans: daySpans, tolerance: tolerance),
+                startDistance: lastLegStart,
+                markerDistance: lastLegStart + lastLegMeters,
+                title: Self.noFuelNeededTitle(
+                    lastLegMeters: lastLegMeters,
+                    destinationName: destinationName,
+                    usesMetric: usesMetric
+                ),
+                preview: [],
+                overflow: [],
+                pastRange: false,
+                hopStartDistance: lastLegStart
+            )
+        )
+
+        var rebuilt: [Day] = []
+        for leg in legs {
+            if let last = rebuilt.indices.last, rebuilt[last].dayNumber == leg.dayNumber {
+                rebuilt[last].legs.append(leg)
+            } else {
+                rebuilt.append(Day(dayNumber: leg.dayNumber, legs: [leg]))
+            }
+        }
+        return GasListGrouping(
+            days: rebuilt,
+            showsDayHeaders: showsDayHeaders,
+            showsLegHeaders: true,
+            stationCount: legs.reduce(0) { $0 + $1.stationCount },
+            pastRange: legs.contains(where: \.pastRange),
+            showsNoFuelNeededLine: true
+        )
+    }
+
+    /// "Last leg · 10 mi to Amarillo · no fuel needed".
+    static func noFuelNeededTitle(
+        lastLegMeters: CLLocationDistance,
+        destinationName: String,
+        usesMetric: Bool
+    ) -> String {
+        let distance = FuelStopRidingTime.formatDistance(lastLegMeters, usesMetric: usesMetric)
+        let name = destinationName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let toDestination = name.isEmpty ? "" : " to \(name)"
+        return "Last leg · \(distance)\(toDestination) · no fuel needed"
     }
 
     /// Half a long gap is a few meters longer than the other half, because
