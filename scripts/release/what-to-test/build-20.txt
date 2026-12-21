@@ -1,0 +1,11 @@
+Feedback form: https://forms.clickup.com/90141766704/f/2kydwd1g-534/8GGHGJJ649B6SOLFL6
+
+Build 20 removes the paid option for now, tightens fuel planning on last legs and overnight hotels, and carries forward the gloved long-press road pick check.
+
+1. No paywall while testing: Every Pro feature is unlocked and all paid-tier screens and upgrade prompts are hidden. Confirm you never hit a paywall anywhere in the app.
+2. Last-leg and overnight hotel fuel planning:
+   - Plan a ride where your tank covers the last leg with reserve — gas stops are skipped on that final stretch, and the gas section shows the no-fuel note even if the pump list was collapsed or empty.
+   - Plan a multi-day ride with an overnight hotel: you only get a full tank after a named Overnight fill-up, not a plain hotel stop. Fuel miles and riding-time captions count from your last real fill, and stops needed before a later gas fill stay in the plan.
+3. Road pick by long-press (with gloves on if you ride with them): Plan a route first so it's showing on the map. Press and hold one finger still on a road off your route for about half a second — you don't need to lift your finger for it to fire. You should feel a buzz and see a blue via dot. The route reshapes through that road, and a "+mi · +min" toast appears under the Gas, Food, Coffee and Scenic buttons with Undo. Also confirm Undo and tapping the via dot -> Remove put the ride back, and normal pan and pinch-zoom never drop a via.
+
+Tell us go or no-go, and anything that felt wrong.
