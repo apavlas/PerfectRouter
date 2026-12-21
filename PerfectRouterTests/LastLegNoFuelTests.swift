@@ -256,4 +256,67 @@ final class LastLegNoFuelTests: XCTestCase {
         XCTAssertNil(RoutePlannerViewModel.tightLegWarning(nextLegMeters: 85 * mile, tankMeters: tank, usesMetric: false))
         XCTAssertNotNil(RoutePlannerViewModel.tightLegWarning(nextLegMeters: 85.5 * mile, tankMeters: tank, usesMetric: false))
     }
+
+    // MARK: review findings on #110
+
+    private func showsNoFuelRow(_ rows: [GasListGrouping.Row]) -> Bool {
+        rows.contains { row in
+            if case .legHeader(let leg) = row { return leg.title.contains("no fuel needed") }
+            return false
+        }
+    }
+
+    /// Codex P2: the gas search found no pumps, the ride needs no fuel on
+    /// its last leg. The gas section still renders, with the no-fuel line.
+    func testNoFuelLineShowsWhenThePumpPoolIsEmpty() {
+        let viewModel = ride([stop("Test Origin", 0), stop("Test Destination", 280)], pumps: [])
+        viewModel.fuelRangeMeters = 400 * mile
+        XCTAssertEqual(viewModel.lastLegFuel?.needsNoFuel, true)
+        XCTAssertTrue(viewModel.gasListStations.isEmpty)
+        XCTAssertTrue(viewModel.showsNoFuelNeededGasSection)
+        XCTAssertTrue(viewModel.hidesGasListHeader)
+        XCTAssertTrue(showsNoFuelRow(viewModel.gasSectionRows), "\(viewModel.gasSectionRows)")
+    }
+
+    /// An empty pool on a ride that does need fuel does not open the section.
+    func testEmptyPumpPoolWithoutTheNoFuelLineDoesNotOpenTheGasSection() {
+        let viewModel = ride([stop("Start", 0), stop("End", 280)], pumps: [])
+        XCTAssertTrue(viewModel.gasListStations.isEmpty)
+        XCTAssertFalse(viewModel.showsNoFuelNeededGasSection)
+    }
+
+    /// Bugbot: collapse the Suggested Gas list, then replan into a no-fuel
+    /// last leg. The header is hidden then, so the remembered collapse must
+    /// not hide the no-fuel line.
+    func testNoFuelLineStaysVisibleAfterCollapsingTheListAndReplanning() {
+        let viewModel = ride(
+            [stop("Start", 0), stop("Amarillo", 90)],
+            pumps: [pump("Pump 40", 40), pump("Pump 85", 85)]
+        )
+        XCTAssertFalse(viewModel.hidesGasListHeader)
+        if !viewModel.gasListExpanded { viewModel.toggleGasList() }
+        viewModel.toggleGasList()
+        XCTAssertFalse(viewModel.gasListExpanded)
+        XCTAssertTrue(viewModel.gasListRows.isEmpty, "collapsed list shows no rows")
+
+        viewModel.fuelRangeMeters = 200 * mile
+        viewModel.replanFuelStops(pairingFood: false)
+        XCTAssertTrue(viewModel.hidesGasListHeader)
+        XCTAssertFalse(viewModel.gasListExpanded, "the collapse is remembered")
+        XCTAssertTrue(viewModel.gasListRows.isEmpty, "the collapsed rows stay empty")
+        XCTAssertTrue(showsNoFuelRow(viewModel.gasSectionRows), "\(viewModel.gasSectionRows)")
+    }
+
+    /// A collapsed day is remembered too; it must not hide the line either.
+    func testNoFuelLineStaysVisibleWhenItsDayWasCollapsed() {
+        let viewModel = ride(
+            [stop("Start", 0), stop("Amarillo", 90)],
+            pumps: [pump("Pump 40", 40), pump("Pump 85", 85)]
+        )
+        for day in 1...4 { viewModel.toggleGasDay(day) }
+        viewModel.fuelRangeMeters = 200 * mile
+        viewModel.replanFuelStops(pairingFood: false)
+        XCTAssertTrue(viewModel.hidesGasListHeader)
+        XCTAssertTrue(showsNoFuelRow(viewModel.gasSectionRows), "\(viewModel.gasSectionRows)")
+    }
 }

@@ -801,14 +801,15 @@ final class HotelAlongRouteTests: XCTestCase {
         let previous = marks.filter { $0 < 300_000 }.max() ?? 0
         XCTAssertLessThanOrEqual(300_000 - previous, 100_000)
 
-        // Starting the whole ride at the hotel's mile mark is what hid those pumps.
+        // A fill at 300 km is planned in route order too: the pumps that
+        // get the rider to it stay on the plan.
         let (afterOnly, _) = RoutePlannerViewModel.planFuelStops(
             from: stations,
             totalDistance: 500_000,
             range: 100_000,
             filledAt: [300_000]
         )
-        XCTAssertFalse(afterOnly.contains { Int($0.distanceAlongRoute) < 300_000 })
+        XCTAssertTrue(afterOnly.contains { Int($0.distanceAlongRoute) < 300_000 }, "\(afterOnly.map(\.distanceAlongRoute))")
     }
 
     func testSharedRouteRoundTripsOvernightAndLegacyRidesStayOneDay() throws {

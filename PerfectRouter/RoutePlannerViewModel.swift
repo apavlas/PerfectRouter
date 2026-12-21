@@ -2089,6 +2089,31 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         )
     }
 
+    /// The no-fuel last-leg line with no pump left in the list. The gas
+    /// search can come back empty, and the line must still show (Codex P2
+    /// on #110).
+    var showsNoFuelNeededGasSection: Bool {
+        gasListStations.isEmpty && gasListGrouping.showsNoFuelNeededLine
+    }
+
+    /// Ralph (build 20): no "Suggested Gas Stops (0)" beside the no-fuel line.
+    var hidesGasListHeader: Bool {
+        let grouping = gasListGrouping
+        return grouping.showsNoFuelNeededLine && grouping.stationCount == 0
+    }
+
+    /// Rows the Suggested Gas section draws. With the header hidden there is
+    /// no control to reopen the list, so a remembered collapse (the list or
+    /// one of its days) must not hide the no-fuel line (Bugbot on #110).
+    var gasSectionRows: [GasListGrouping.Row] {
+        guard hidesGasListHeader else { return gasListRows }
+        return gasListGrouping.visibleRows(
+            listExpanded: true,
+            collapsedDays: [],
+            overflowLegs: listDisclosure.overflowLegs
+        )
+    }
+
     /// Open until a gas stop is on the route, unless the rider has toggled it.
     var gasListExpanded: Bool {
         listDisclosure.gasExpanded(fuelApplied: hasAppliedFuelStop)
@@ -5062,7 +5087,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
                 ))
                 pool = input.stations.filter { poolIDs.contains($0.id) }
             }
-            draft = fuelPlanDraft(
+            draft = fuelPlanAcrossFills(
                 from: pool.map {
                     FuelCandidate(
                         id: $0.id,
@@ -6478,12 +6503,13 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         mealWindows: [MealWindow] = MealWindow.typical,
         calendar: Calendar = .current,
         unsearched: [CLLocationDistance] = [],
-        clock: RideClock? = nil
+        clock: RideClock? = nil,
+        planOrigin: CLLocationDistance = 0
     ) -> FuelPlan {
         // FUEL-7: a place that does not sell fuel never takes a slot or
         // counts toward range; the planner moves on to the next real pump.
         let gasStops = gasStops.filter(\.mayBeFuelPump)
-        let draft = fuelPlanDraft(
+        let draft = fuelPlanAcrossFills(
             from: gasStops.map {
                 FuelCandidate(
                     id: $0.id,
@@ -6503,9 +6529,104 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             mealWindows: mealWindows,
             calendar: calendar,
             unsearched: unsearched,
-            clock: clock
+            clock: clock,
+            planOrigin: planOrigin
         )
         return fuelPlan(from: draft, stops: gasStops)
+    }
+
+    /// Rider-added gas fills in route order. Starting the plan at
+    /// filledAt.max() skipped every stretch before the last applied fill, so
+    /// a stop needed to reach that fill was dropped (Codex P1 on #112).
+    /// Each stretch runs from the previous Fill (planOrigin: the route start
+    /// or a fill-up Overnight, then each applied fill) to the next applied
+    /// fill, and the last from the last applied fill to totalDistance. The
+    /// rider leaves every applied fill with a full tank, so each stretch
+    /// plans on its own. With no applied fill ahead of planOrigin this is
+    /// the single plan it always was.
+    fileprivate nonisolated static func fuelPlanAcrossFills(
+        from candidates: [FuelCandidate],
+        totalDistance: CLLocationDistance,
+        range: CLLocationDistance,
+        filledAt: [CLLocationDistance] = [],
+        safetyFactor: Double = fuelSafetyFactor,
+        minimumSeparationFactor: Double = fuelStopMinimumSeparationFactor,
+        preferringFoodAt: Set<UUID> = [],
+        departure: Date? = nil,
+        totalTravelTime: TimeInterval = 0,
+        mealWindows: [MealWindow] = MealWindow.typical,
+        calendar: Calendar = .current,
+        unsearched: [CLLocationDistance] = [],
+        clock: RideClock? = nil,
+        planOrigin: CLLocationDistance = 0
+    ) -> FuelPlanDraft {
+        let origin = planOrigin.isFinite ? max(0, planOrigin) : 0
+        let tolerance = FuelStopRidingTime.sameStopToleranceMeters
+        var fills: [CLLocationDistance] = []
+        for fill in filledAt.sorted() {
+            guard fill.isFinite, fill > origin + tolerance, fill < totalDistance - tolerance else { continue }
+            if let last = fills.last, abs(fill - last) <= tolerance { continue }
+            fills.append(fill)
+        }
+        func segment(
+            candidates: [FuelCandidate],
+            start: CLLocationDistance,
+            end: CLLocationDistance?,
+            unsearched: [CLLocationDistance]
+        ) -> FuelPlanDraft {
+            fuelPlanDraft(
+                from: candidates,
+                totalDistance: totalDistance,
+                range: range,
+                filledAt: [start],
+                safetyFactor: safetyFactor,
+                minimumSeparationFactor: minimumSeparationFactor,
+                preferringFoodAt: preferringFoodAt,
+                departure: departure,
+                totalTravelTime: totalTravelTime,
+                mealWindows: mealWindows,
+                calendar: calendar,
+                unsearched: unsearched,
+                clock: clock,
+                planningEnd: end
+            )
+        }
+        guard !fills.isEmpty else {
+            return segment(candidates: candidates, start: origin, end: nil, unsearched: unsearched)
+        }
+        let edges = [origin] + fills
+        var recommendedIDs: [UUID] = []
+        var entries: [FuelPlanDraftEntry] = []
+        var mealWindowCandidateIDs: [[UUID]] = []
+        var hasGap = false
+        for (index, start) in edges.enumerated() {
+            let isLast = index == edges.count - 1
+            let end: CLLocationDistance? = isLast ? nil : edges[index + 1]
+            let stretchEnd = end ?? totalDistance
+            let stretchCandidates = candidates.filter { candidate in
+                candidate.distanceAlongRoute > start + tolerance
+                    && (isLast || candidate.distanceAlongRoute < stretchEnd - tolerance)
+            }
+            let stretchUnsearched = unsearched.filter { sample in
+                sample > start + tolerance && (isLast || sample < stretchEnd - tolerance)
+            }
+            let draft = segment(
+                candidates: stretchCandidates,
+                start: start,
+                end: end,
+                unsearched: stretchUnsearched
+            )
+            recommendedIDs.append(contentsOf: draft.recommendedIDs)
+            entries.append(contentsOf: draft.entries)
+            mealWindowCandidateIDs.append(contentsOf: draft.mealWindowCandidateIDs)
+            hasGap = hasGap || draft.hasGap
+        }
+        return FuelPlanDraft(
+            recommendedIDs: recommendedIDs,
+            entries: entries,
+            hasGap: hasGap,
+            mealWindowCandidateIDs: mealWindowCandidateIDs
+        )
     }
 
     /// Fuel for each riding day. `overnightDistances` are full tanks, so the
@@ -6584,7 +6705,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
                 from: segmentStations,
                 totalDistance: end,
                 range: range,
-                filledAt: [start] + segmentFills,
+                filledAt: segmentFills,
                 safetyFactor: safetyFactor,
                 preferringFoodAt: preferringFoodAt,
                 departure: departure,
@@ -6592,7 +6713,8 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
                 mealWindows: mealWindows,
                 calendar: calendar,
                 unsearched: segmentUnsearched,
-                clock: clock
+                clock: clock,
+                planOrigin: start
             )
             stops.append(contentsOf: plan.stops)
             entries.append(contentsOf: plan.entries)
@@ -6692,11 +6814,18 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         mealWindows: [MealWindow] = MealWindow.typical,
         calendar: Calendar = .current,
         unsearched: [CLLocationDistance] = [],
-        clock: RideClock? = nil
+        clock: RideClock? = nil,
+        planningEnd: CLLocationDistance? = nil
     ) -> FuelPlanDraft {
         guard range > 0, totalDistance > range else {
             return FuelPlanDraft(recommendedIDs: [], entries: [], hasGap: false)
         }
+        // The stretch ends at the next applied fill when there is one; the
+        // rider fills there. ETA fractions still use the whole route.
+        let legEnd: CLLocationDistance = {
+            guard let planningEnd, planningEnd.isFinite else { return totalDistance }
+            return min(max(0, planningEnd), totalDistance)
+        }()
 
         let comfortRange = range * safetyFactor
         let minimumSeparation = range * minimumSeparationFactor
@@ -6819,7 +6948,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         func extendsReach(_ stop: FuelCandidate) -> Bool {
             let unlockedStart = lastRefuel + range
             let unlockedEnd = stop.distanceAlongRoute + range
-            if totalDistance > unlockedStart, totalDistance <= unlockedEnd {
+            if legEnd > unlockedStart, legEnd <= unlockedEnd {
                 return true
             }
             return sorted.contains {
@@ -6860,11 +6989,11 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
         // Keep refueling until the remaining distance fits in the reserve.
         // The nearest station inside the tank is the fallback when that
         // window is empty, including the stretch to the destination.
-        while totalDistance - lastRefuel > comfortRange {
+        while legEnd - lastRefuel > comfortRange {
             steps += 1
             if steps > stepLimit { break }
 
-            let targetDistance = min(lastRefuel + comfortRange, totalDistance)
+            let targetDistance = min(lastRefuel + comfortRange, legEnd)
             let preferFoodForMeal: Bool
             if let clock {
                 // Riding time plus the allowance of every stop on the plan
@@ -6942,7 +7071,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
                             if isFirstFullTankPick { continue }
                             break
                         }
-                        let end = next?.distanceAlongRoute ?? totalDistance
+                        let end = next?.distanceAlongRoute ?? legEnd
                         appendGap(from: anchor, to: end)
                         if let next {
                             entries.append(.pastRange(next.id))
@@ -6966,7 +7095,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             // The destination is still inside the tank, and no station in
             // the reserve window can shorten the last stretch. Arriving
             // on the reserve is not a dry gap.
-            if totalDistance - lastRefuel <= range {
+            if legEnd - lastRefuel <= range {
                 break
             }
 
@@ -6980,7 +7109,7 @@ final class RoutePlannerViewModel: NSObject, CLLocationManagerDelegate {
             if let next, crossesUnsearched(next.distanceAlongRoute) {
                 break
             }
-            let end = next?.distanceAlongRoute ?? totalDistance
+            let end = next?.distanceAlongRoute ?? legEnd
             appendGap(from: lastRefuel, to: end)
             if let next {
                 entries.append(.pastRange(next.id))

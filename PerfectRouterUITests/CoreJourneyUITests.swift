@@ -2780,6 +2780,69 @@ final class CoreJourneyUITests: XCTestCase {
         )
     }
 
+    /// Finds the "no fuel needed" last-leg line, scrolling the planning list.
+    private func findNoFuelLine(in app: XCUIApplication) -> XCUIElement {
+        let leg = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'no fuel needed'")).firstMatch
+        scrollToTop(app)
+        var found = leg.waitForExistence(timeout: 5)
+        for _ in 0..<8 where !found {
+            dragPlanningList(in: app, up: true)
+            found = leg.waitForExistence(timeout: 2)
+        }
+        if found { scrollUntilInsidePlanningList(leg, in: app) }
+        return leg
+    }
+
+    /// Review fix on #110 (Codex P2): the gas search finds no pumps and the
+    /// tank covers the ride, so the "no fuel needed" line must still show.
+    func testNoFuelLineWithEmptyPumpPoolScreenshot() {
+        let app = launch(extraArguments: ["-RideSummaryProbe", "-RideTankMiles", "400", "-UITestNoGasStations"])
+        search("Test Origin", in: app)
+        search("Test Destination", in: app)
+        expandPlanningSheet(app)
+        let leg = findNoFuelLine(in: app)
+        let found = leg.exists && leg.label.contains("no fuel needed")
+        snapFoodPair("nofuel_empty_pool_\(UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")", app)
+        XCTAssertTrue(found, "No 'no fuel needed' line with an empty pump pool.\n\n\(diagnosticTree(app))")
+        XCTAssertFalse(identified("gasListHeader", in: app).exists, diagnosticTree(app))
+    }
+
+    /// Review fix on #110 (Bugbot): collapse Suggested Gas, then replan into
+    /// a no-fuel last leg. Origin to On Route Fuel is 150 mi: on the 100 mi
+    /// tank the list has pumps and its header; collapsed, then the tank
+    /// slider goes to 300 mi, and the remembered collapse must not hide the
+    /// "no fuel needed" line.
+    func testNoFuelLineAfterCollapseScreenshot() {
+        let app = launch()
+        search("Test Origin", in: app)
+        search("On Route Fuel", in: app)
+        expandPlanningSheet(app)
+        let header = revealPlanningRow("gasListHeader", in: app)
+        XCTAssertTrue(header.waitForExistence(timeout: 10), diagnosticTree(app))
+        scrollUntilInsidePlanningList(header, in: app)
+        if header.label.contains("collapsed") {
+            header.tap()
+        }
+        let open = revealPlanningRow("gasListHeader", in: app)
+        XCTAssertTrue(open.label.contains("expanded"), open.label)
+        scrollUntilInsidePlanningList(open, in: app)
+        open.tap()
+        XCTAssertTrue(revealPlanningRow("gasListHeader", in: app).label.contains("collapsed"), diagnosticTree(app))
+
+        _ = revealPlanningRow("tankRangeSlider", in: app)
+        let slider = app.sliders["tankRangeSlider"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 3), diagnosticTree(app))
+        scrollUntilHittable(slider, in: app)
+        slider.adjust(toNormalizedSliderPosition: 1.0)
+        waitForBannerToFinish(in: app)
+
+        let leg = findNoFuelLine(in: app)
+        let found = leg.exists && leg.label.contains("no fuel needed")
+        snapFoodPair("nofuel_after_collapse_\(UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")", app)
+        XCTAssertTrue(found, "No 'no fuel needed' line after collapse and replan. Slider: \(slider.value ?? "nil")\n\n\(diagnosticTree(app))")
+        XCTAssertFalse(identified("gasListHeader", in: app).exists, diagnosticTree(app))
+    }
+
     /// Screenshot of an Overnight row that names its fill-up, "Fill up:
     /// <station>, N mi from hotel" (Ralph, build 20). Stub: Weatherford Inn
     /// at mile 180, 2 mi east. The stub pump Shell Weatherford (mile 182,
@@ -2858,9 +2921,14 @@ final class CoreJourneyUITests: XCTestCase {
         scrollUntilInsidePlanningList(pilot, in: app)
         snapFoodPair("overnight_nogas_day1_gas_iphone", app)
         XCTAssertTrue(revealPlanningRow("gasDay.1", in: app).exists, diagnosticTree(app))
+        // Revealing Day 1 can scroll Pilot Madison off the top, where the list
+        // drops it from the accessibility tree; bring it back before reading
+        // its frame.
+        let pilotAgain = revealPlanningRow("fuelStop.Pilot Madison.unchecked", in: app)
+        XCTAssertTrue(pilotAgain.exists, "Pilot Madison row not reachable. " + diagnosticTree(app))
         let onRoute150 = identified("fuelStop.On Route Fuel.unchecked", in: app)
         XCTAssertFalse(
-            onRoute150.exists && onRoute150.isHittable && onRoute150.frame.maxY < pilot.frame.minY,
+            onRoute150.exists && onRoute150.isHittable && onRoute150.frame.maxY < pilotAgain.frame.minY,
             "On Route Fuel is listed before Pilot Madison.\n\n\(diagnosticTree(app))"
         )
     }

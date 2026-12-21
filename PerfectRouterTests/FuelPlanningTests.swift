@@ -356,16 +356,18 @@ final class FuelPlanningTests: XCTestCase {
     }
 
     func testGapWarningUsesRemainingStretchAfterFill() {
-        // Stations only near the start. A fill at 200 km leaves 100 km — one
-        // tank — so the dry stretch behind the fill is not a gap.
+        // Stations only near the start. Applied fills are planned in route
+        // order, so the stretch before the fill at 200 km counts: nothing
+        // reaches from 40 km to 200 km on a 100 km tank, a dry stretch. The
+        // pump at 40 km is the last one the rider can reach before it.
         let (stops, hasGap) = RoutePlannerViewModel.planFuelStops(
             from: [gas(at: 20_000), gas(at: 40_000)],
             totalDistance: 300_000,
             range: 100_000,
             filledAt: [200_000]
         )
-        XCTAssertTrue(stops.isEmpty)
-        XCTAssertFalse(hasGap)
+        XCTAssertEqual(stops.map { Int($0.distanceAlongRoute) }, [40_000])
+        XCTAssertTrue(hasGap)
     }
 
     func testGapAfterFillWhenRemainingStretchIsDry() {
