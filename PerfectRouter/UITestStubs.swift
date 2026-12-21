@@ -570,6 +570,7 @@ final class UITestStubServices: DirectionsProviding, StopSearching, PlaceSearchi
     static let responseDelay: Duration = .seconds(3)
 
     static let noRoadNearPress = ProcessInfo.processInfo.arguments.contains("-UITestNoRoadNearPress")
+    static let noGasStations = ProcessInfo.processInfo.arguments.contains("-UITestNoGasStations")
 
     func calculateRoutes(
         from origin: CLLocationCoordinate2D,
@@ -628,6 +629,11 @@ final class UITestStubServices: DirectionsProviding, StopSearching, PlaceSearchi
         // Food, coffee, and scenic chips are not part of the ride journey.
         // A completed empty result must not look like a throttled gas search.
         guard category == .gas else {
+            return CorridorSearchResult(stops: [], status: .completed, succeeded: 1, failed: 0, throttled: 0)
+        }
+        // -UITestNoGasStations: a completed gas search that found nothing,
+        // for the no-fuel last-leg line with an empty pump pool.
+        if Self.noGasStations {
             return CorridorSearchResult(stops: [], status: .completed, succeeded: 1, failed: 0, throttled: 0)
         }
         let polylines = legs.map { RouteGeometry.coordinates(of: $0.polyline) }

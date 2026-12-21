@@ -606,13 +606,15 @@ struct SuggestionsSection: View {
             } else {
                 FocusPlaceholderRow()
             }
-            if viewModel.selectedCategory == .gas, !viewModel.gasListStations.isEmpty {
+            if viewModel.selectedCategory == .gas,
+               !viewModel.gasListStations.isEmpty || viewModel.showsNoFuelNeededGasSection {
                 let grouping = viewModel.gasListGrouping
                 let expanded = viewModel.gasListExpanded
                 // Ralph (build 20): "Suggested Gas Stops (0)" next to the
                 // no-fuel last-leg line is noise. Hide the header then and
                 // always show the rows, so the rider sees only that line.
-                let hidesHeader = grouping.showsNoFuelNeededLine && grouping.stationCount == 0
+                let hidesHeader = viewModel.hidesGasListHeader
+                let rows = viewModel.gasSectionRows
                 if !hidesHeader {
                     CollapsibleSectionHeader(
                         title: CollapsibleListCopy.gasTitle(count: grouping.stationCount),
@@ -629,13 +631,13 @@ struct SuggestionsSection: View {
                     // Scroll target for the UI-test SCROLL request.
                     .id(AccessibilityID.gasListHeader)
                 }
-                if expanded || hidesHeader, !viewModel.gasListRows.isEmpty {
+                if expanded || hidesHeader, !rows.isEmpty {
                     let stops = Dictionary(
                         viewModel.gasListStations.map { ($0.id, $0) },
                         uniquingKeysWith: { first, _ in first }
                     )
                     let hopStarts = grouping.hopStartByStation
-                    ForEach(viewModel.gasListRows) { row in
+                    ForEach(rows) { row in
                         gasListRow(row, stops: stops, hopStarts: hopStarts)
                     }
                 } else {

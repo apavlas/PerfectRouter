@@ -284,12 +284,16 @@ enum FuelStopRidingTime {
     /// Fuel-list row: `caption` with the leading miles replaced by the hop
     /// from the previous fill and the mile mark from the start:
     /// "86 mi (166 mi from start) · 2h 30m riding (1h 15m since last)".
-    /// The riding clock is unchanged.
     ///
     /// `fuelResetMeters` is the last Overnight that filled the tank. The
     /// hop never starts later than a fill, so an Overnight without a named
     /// fill-up (`dayStartMeters` only) leaves it measured from the last
     /// real fill. Nil keeps the day start as the hop's start.
+    ///
+    /// The riding time starts where the miles start their leg. With
+    /// `fuelResetMeters` given, the clock starts at that reset, never at a
+    /// no-fill Overnight's day start, so one row never mixes two legs
+    /// (Bugbot on #110). A later previous fill still shows as since-last.
     static func fuelRowCaption(
         distanceMeters: CLLocationDistance,
         anchors: [CLLocationDistance],
@@ -298,18 +302,19 @@ enum FuelStopRidingTime {
         fuelResetMeters: CLLocationDistance? = nil,
         usesMetric: Bool = AppSettings.usesMetricUnits
     ) -> String {
+        let distance = distanceMeters.isFinite ? max(0, distanceMeters) : 0
+        let origin = dayStartMeters.isFinite ? max(0, dayStartMeters) : 0
+        let previous = previousFill(before: distance, anchors: anchors) ?? 0
+        let legStart = max(previous, fuelResetMeters.map { $0.isFinite ? max(0, $0) : 0 } ?? origin)
         let base = caption(
             distanceMeters: distanceMeters,
             anchors: anchors,
             legs: legs,
-            dayStartMeters: dayStartMeters,
+            dayStartMeters: fuelResetMeters ?? dayStartMeters,
             usesMetric: usesMetric
         )
-        let distance = distanceMeters.isFinite ? max(0, distanceMeters) : 0
-        let origin = dayStartMeters.isFinite ? max(0, dayStartMeters) : 0
-        let previous = previousFill(before: distance, anchors: anchors) ?? 0
         let miles = legDistanceText(
-            fromMeters: max(previous, fuelResetMeters.map { $0.isFinite ? max(0, $0) : 0 } ?? origin),
+            fromMeters: legStart,
             toMeters: distance,
             usesMetric: usesMetric
         )
